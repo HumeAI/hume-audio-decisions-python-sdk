@@ -1,5 +1,5 @@
 {
-  "cliVersion": "5.191.2",
+  "cliVersion": "5.215.1",
   "generatorName": "fernapi/fern-python-sdk",
   "generatorVersion": "5.41.9",
   "generatorConfig": {
@@ -8,9 +8,9 @@
       "class_name": "DecisionsClient"
     }
   },
-  "originGitCommit": "fb21386d571211795e7833d31c94464470483335",
+  "originGitCommit": "c683411c2c5bafca331918f18780ab89849a7409",
   "originGitCommitIsDirty": false,
   "invokedBy": "ci",
   "ciProvider": "github",
-  "sdkVersion": "0.2.1"
+  "sdkVersion": "0.2.2"
 }

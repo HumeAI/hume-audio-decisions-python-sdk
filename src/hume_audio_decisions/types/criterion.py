@@ -18,7 +18,7 @@ class Criterion(UniversalBaseModel):
 
     description: typing.Optional[str] = pydantic.Field(default=None)
     """
-    More detail on when the option applies, which the model reads along with the name.
+    More detail on when the option applies, which the model reads along with the name. The description counts toward the 2,000 characters a question can hold in total.
     """
 
     if IS_PYDANTIC_V2:
