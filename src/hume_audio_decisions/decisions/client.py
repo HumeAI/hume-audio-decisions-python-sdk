@@ -57,7 +57,8 @@ class DecisionsClient:
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
-            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
+            and channels (1 for mono or 2 for interleaved stereo). The default mixes to 16 kHz
+            mono. With downmix_strategy=None, only mono PCM is accepted.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is sent: "mix", the default, mixes it the way the API does, so the
@@ -257,7 +258,8 @@ class DecisionsClient:
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
-            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
+            and channels (1 for mono or 2 for interleaved stereo). The default mixes to 16 kHz
+            mono. With downmix_strategy=None, only mono PCM is accepted.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
@@ -368,7 +370,8 @@ class DecisionsClient:
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
-            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
+            and channels (1 for mono or 2 for interleaved stereo). The default mixes to 16 kHz
+            mono. With downmix_strategy=None, only mono PCM is accepted.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
@@ -471,7 +474,8 @@ class AsyncDecisionsClient:
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
-            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
+            and channels (1 for mono or 2 for interleaved stereo). The default mixes to 16 kHz
+            mono. With downmix_strategy=None, only mono PCM is accepted.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is sent: "mix", the default, mixes it the way the API does, so the
@@ -688,7 +692,8 @@ class AsyncDecisionsClient:
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
-            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
+            and channels (1 for mono or 2 for interleaved stereo). The default mixes to 16 kHz
+            mono. With downmix_strategy=None, only mono PCM is accepted.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
@@ -807,7 +812,8 @@ class AsyncDecisionsClient:
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
-            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
+            and channels (1 for mono or 2 for interleaved stereo). The default mixes to 16 kHz
+            mono. With downmix_strategy=None, only mono PCM is accepted.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the

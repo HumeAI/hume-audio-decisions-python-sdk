@@ -618,8 +618,9 @@ def test_resume_ms_is_an_int_when_start_ms_is_an_integer_that_is_not_an_int(crea
 def test_pcm_uploads_and_chunks(
     create: _Create, create_chunked: _CreateChunked, strategy: typing.Optional[str]
 ) -> None:
-    raw = struct.pack("<hh", -1, 15000) * 32000
-    options: typing.Dict[str, typing.Any] = {"pcm": {"sample_rate": 16000, "channels": 2}}
+    channels = 1 if strategy is None else 2
+    raw = (struct.pack("<h", 1234) if channels == 1 else struct.pack("<hh", -1, 15000)) * 32000
+    options: typing.Dict[str, typing.Any] = {"pcm": {"sample_rate": 16000, "channels": channels}}
     if strategy != "mix":
         options["downmix_strategy"] = strategy
     part = create(raw, **options)
@@ -637,8 +638,8 @@ def test_pcm_uploads_and_chunks(
         else:
             assert sent.get_content_type() == "audio/pcm"
             assert sent.get_param("rate") == "16000"
-            assert sent.get_param("channels") == ("2" if strategy is None else "1")
-            assert data == (raw[: frames * 4] if strategy is None else b"\xff\xff" * frames)
+            assert sent.get_param("channels") == "1"
+            assert data == (raw[: frames * 2] if strategy is None else b"\xff\xff" * frames)
 
 
 @pytest.mark.parametrize("rate", [44100, 48000])
@@ -668,7 +669,18 @@ def test_invalid_pcm_is_never_sent(create: _Create, create_chunked: _CreateChunk
     assert not requests
 
 
-@pytest.mark.parametrize("data", [b"", b"a", b"ab"])
+def test_stereo_pcm_without_downmix_is_never_sent(create: _Create, create_chunked: _CreateChunked) -> None:
+    raw = bytes(16000 * 4)
+    pcm = {"sample_rate": 16000, "channels": 2}
+    requests: typing.List[httpx.Request] = []
+    with pytest.raises(ValueError, match="mono"):
+        create(raw, pcm=pcm, downmix_strategy=None)
+    with pytest.raises(ValueError, match="mono"):
+        create_chunked(requests, file=raw, max_chunk_ms=1000, pcm=pcm, downmix_strategy=None)
+    assert not requests
+
+
+@pytest.mark.parametrize("data", [b"", b"a", b"abc"])
 def test_pcm_needs_complete_frames(create: _Create, data: bytes) -> None:
     with pytest.raises(ValueError, match="frames"):
-        create(data, pcm={"sample_rate": 16000, "channels": 2}, downmix_strategy=None)
+        create(data, pcm={"sample_rate": 16000, "channels": 1}, downmix_strategy=None)

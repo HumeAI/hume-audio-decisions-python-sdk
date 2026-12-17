@@ -10,7 +10,7 @@ from ._wav import WavAudio, is_wav, parse_wav, samples_wav, wav_chunk
 
 
 class PcmFormat(typing.TypedDict):
-    """Headerless signed 16-bit little-endian samples, interleaved for stereo."""
+    """Headerless signed 16-bit little-endian samples. Interleaved stereo requires downmixing."""
 
     sample_rate: int
     channels: int
@@ -29,6 +29,8 @@ def prepare_pcm(
         raise ValueError("pcm.sample_rate must be 16000, 44100 or 48000 Hz.")
     if channels not in (1, 2):
         raise ValueError("pcm.channels must be 1 or 2.")
+    if channels == 2 and strategy is None:
+        raise ValueError('Raw PCM uploads require mono audio. Use downmix_strategy="mix" or send a stereo WAV.')
     frames, remainder = divmod(len(file), 2 * channels)
     if not frames or remainder:
         raise ValueError("PCM must contain complete, nonempty frames of one 16-bit sample per channel.")

@@ -49,9 +49,11 @@ MP3 files and WAV files the SDK cannot read, such as compressed WAV, are always 
 
 ### Raw PCM
 
-Pass headerless signed 16-bit little-endian samples as `file` and describe them with `pcm`. Set the sample rate to 16000, 44100, or 48000 Hz and the channel count to 1 or 2. For stereo, interleave left and right samples. Each frame must contain one sample per channel.
+Capture microphone audio in mono. The model uses one channel, and mono PCM uses half the bandwidth of stereo at the same sample rate. Pass headerless signed 16-bit little-endian samples as `file` and set the rate in `pcm` to 16000, 44100, or 48000 Hz. The same options work with the async client.
 
-Both `create` and `create_chunked` mix PCM to 16 kHz mono by default. Set `downmix_strategy="first_channel"` to select the first channel or `downmix_strategy=None` to upload the samples unchanged. The same options work with the async client.
+Both `create` and `create_chunked` mix PCM to 16 kHz mono by default. If you already have interleaved stereo PCM, set `channels` to 2 and use the default mix or `downmix_strategy="first_channel"` to keep only the left channel.
+
+The API accepts only mono raw PCM. To send samples unchanged, use `downmix_strategy=None` with mono input as shown below. The SDK rejects stereo PCM with this setting before upload. To send stereo unchanged, use a WAV file and omit `pcm`.
 
 ```python
 from pathlib import Path
@@ -61,7 +63,7 @@ client = DecisionsClient()
 request = DecisionsRequest(questions={"q": Question_Noul(instructions="Is the speaker laughing?")})
 audio = Path("clip.pcm").read_bytes()
 response = client.decisions.create(
-    request=request, file=audio, pcm={"sample_rate": 48000, "channels": 2}, downmix_strategy=None
+    request=request, file=audio, pcm={"sample_rate": 48000, "channels": 1}, downmix_strategy=None
 )
 print(response.run_id)
 ```
