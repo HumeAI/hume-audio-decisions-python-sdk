@@ -34,7 +34,7 @@ def check_downmix_strategy(strategy: typing.Optional[DownmixStrategy]) -> None:
 
 
 def downmix_wav(
-    data: memoryview, wav: WavAudio, strategy: typing.Optional[DownmixStrategy]
+    data: memoryview, wav: WavAudio, strategy: typing.Optional[DownmixStrategy], *, force_mono: bool = False
 ) -> typing.Tuple[memoryview, WavAudio]:
     """
     The samples of `wav` mixed down by `strategy` into one channel, with a description of them, or
@@ -55,7 +55,7 @@ def downmix_wav(
     converted_bytes = count * converted.frame_bytes
     # The API would mix every channel, so the first is taken out even when that is not smaller.
     picks_channel = strategy == "first_channel" and wav.channels > 1
-    if not picks_channel and converted_bytes >= unchanged_bytes:
+    if not picks_channel and not (force_mono and wav.channels == 2) and converted_bytes >= unchanged_bytes:
         return data, wav
     frames = _frames(data, wav)
     # A copy of the channel's samples is exact, so it is preferred whenever it is no larger.
@@ -67,7 +67,13 @@ def downmix_wav(
     def read(start: int, stop: int) -> _Samples:
         if mixes:
             # ffmpeg adds the two channels at -3 dB each when it writes floating point, as the API does.
-            return _decode(frames[start:stop], wav).sum(axis=1, keepdims=True) * math.sqrt(0.5)
+            # For 16 kHz PCM match the server's single-precision stereo coefficient exactly.
+            gain = (
+                float(np.float32(math.sqrt(0.5)))
+                if force_mono and wav.sample_rate == MODEL_SAMPLE_RATE
+                else math.sqrt(0.5)
+            )
+            return _decode(frames[start:stop], wav).sum(axis=1, keepdims=True) * gain
         return _decode(frames[start:stop, :1], wav)
 
     blocks: typing.Iterator[_Samples]

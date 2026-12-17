@@ -11,7 +11,7 @@ from ..types.decisions_response import DecisionsResponse
 from ..types.error import Error
 from ._chunks import ChunkSplit, PlannedChunk, plan_audio_chunks
 from ._downmix import DownmixStrategy
-from ._files import with_content
+from ._files import PcmFormat
 from ._integers import check_integer
 
 ChunkStatus = typing.Literal["succeeded", "failed", "not_attempted"]
@@ -115,6 +115,7 @@ def iter_send_chunks(
     end_ms: typing.Optional[int],
     split: ChunkSplit,
     downmix_strategy: typing.Optional[DownmixStrategy],
+    pcm: typing.Optional[PcmFormat] = None,
 ) -> typing.Iterator[ChunkResult]:
     # Planning reads and checks the whole file, so a file that cannot be split raises here, when the
     # caller asks for the iterator, rather than when iteration starts.
@@ -125,6 +126,7 @@ def iter_send_chunks(
         end_ms=end_ms,
         split=split,
         downmix_strategy=downmix_strategy,
+        pcm=pcm,
     )
     return _send(create, file, chunks)
 
@@ -139,7 +141,7 @@ def _send(
         error: typing.Optional[Exception] = None
         if not rule.stopped:
             try:
-                response = create(with_content(file, chunk.build()))
+                response = create(chunk.upload(file))
             except (ApiError, httpx.HTTPError) as raised:
                 error = raised
         result = ChunkResult(chunk.index, chunk.start_ms, chunk.end_ms, response=response, error=error)
@@ -156,6 +158,7 @@ async def iter_send_chunks_async(
     end_ms: typing.Optional[int],
     split: ChunkSplit,
     downmix_strategy: typing.Optional[DownmixStrategy],
+    pcm: typing.Optional[PcmFormat] = None,
 ) -> typing.AsyncIterator[ChunkResult]:
     # Reading, parsing and mixing down the whole file happens here, before the first chunk, so it
     # runs in a worker thread to keep the event loop free.
@@ -167,6 +170,7 @@ async def iter_send_chunks_async(
         end_ms=end_ms,
         split=split,
         downmix_strategy=downmix_strategy,
+        pcm=pcm,
     )
     rule = _StopRule()
     for chunk in chunks:
@@ -174,7 +178,7 @@ async def iter_send_chunks_async(
         error: typing.Optional[Exception] = None
         if not rule.stopped:
             try:
-                response = await create(with_content(file, chunk.build()))
+                response = await create(chunk.upload(file))
             except (ApiError, httpx.HTTPError) as raised:
                 error = raised
         result = ChunkResult(chunk.index, chunk.start_ms, chunk.end_ms, response=response, error=error)

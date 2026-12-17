@@ -6,7 +6,7 @@ import typing
 
 from ..core.file import File
 from ._downmix import DownmixStrategy, check_downmix_strategy, downmix_wav
-from ._files import read_file
+from ._files import PcmFormat, pcm_upload, prepare_pcm, read_file, with_content
 from ._integers import ceil_div, check_integer, round_div
 from ._mp3 import Mp3Audio, is_mp3, mp3_chunk, parse_mp3
 from ._wav import WavAudio, is_wav, parse_wav, wav_chunk
@@ -59,6 +59,11 @@ class PlannedChunk:
     start_ms: int
     end_ms: int
     build: typing.Callable[[], bytes]
+    pcm: typing.Optional[WavAudio] = None
+
+    def upload(self, file: File) -> File:
+        data = self.build()
+        return with_content(file, data) if self.pcm is None else pcm_upload(data, self.pcm)
 
 
 def iter_audio_chunks(
@@ -214,6 +219,7 @@ def plan_audio_chunks(
     end_ms: typing.Optional[int],
     split: ChunkSplit,
     downmix_strategy: typing.Optional[DownmixStrategy],
+    pcm: typing.Optional[PcmFormat] = None,
 ) -> typing.Iterator[PlannedChunk]:
     """Checks and plans the chunks `iter_audio_chunks` gives, without copying any chunk's data."""
     if split not in typing.get_args(ChunkSplit):
@@ -229,6 +235,9 @@ def plan_audio_chunks(
         end_ms = check_integer("end_ms", end_ms)
         if end_ms <= start:
             raise ValueError(f"end_ms must be greater than start_ms, got {end_ms}.")
+    if pcm is not None:
+        data, audio = prepare_pcm(file, pcm, downmix_strategy)
+        return _wav_chunks(data, audio, max_chunk_ms, start, end_ms, split, pcm=True)
     data, given_as_str = read_file(file)
     if is_wav(data):
         data, wav = downmix_wav(data, parse_wav(data), downmix_strategy)
@@ -254,7 +263,14 @@ def _check_range(duration_ms: int, start_ms: int, end_ms: typing.Optional[int]) 
 
 
 def _wav_chunks(
-    data: memoryview, wav: WavAudio, max_chunk_ms: int, start_ms: int, end_ms: typing.Optional[int], split: ChunkSplit
+    data: memoryview,
+    wav: WavAudio,
+    max_chunk_ms: int,
+    start_ms: int,
+    end_ms: typing.Optional[int],
+    split: ChunkSplit,
+    *,
+    pcm: bool = False,
 ) -> typing.Iterator[PlannedChunk]:
     if wav.sample_count == 0:
         raise ValueError("The audio is empty.")
@@ -274,7 +290,10 @@ def _wav_chunks(
     return _plan(
         cuts,
         functools.partial(_to_ms, sample_rate=wav.sample_rate),
-        functools.partial(wav_chunk, data, wav),
+        (lambda start, end: bytes(data[start * wav.frame_bytes : end * wav.frame_bytes]))
+        if pcm and not wav.is_float
+        else functools.partial(wav_chunk, data, wav),
+        pcm=wav if pcm else None,
     )
 
 
@@ -413,10 +432,11 @@ def _plan(
     cuts: typing.Iterable[typing.Tuple[int, int]],
     to_ms: typing.Callable[[int], int],
     build: typing.Callable[[int, int], bytes],
+    pcm: typing.Optional[WavAudio] = None,
 ) -> typing.Iterator[PlannedChunk]:
     # Cuts are in samples for WAV and frames for MP3.
     for index, (start, end) in enumerate(cuts):
-        yield PlannedChunk(index, to_ms(start), to_ms(end), functools.partial(build, start, end))
+        yield PlannedChunk(index, to_ms(start), to_ms(end), functools.partial(build, start, end), pcm)
 
 
 def _to_sample(ms: int, sample_rate: int) -> int:

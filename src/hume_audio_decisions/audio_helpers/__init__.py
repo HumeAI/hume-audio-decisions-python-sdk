@@ -6,6 +6,7 @@ Helpers that split audio longer than the Decisions API accepts into chunks it do
 
 from ._chunks import AudioChunk, ChunkSplit, iter_audio_chunks
 from ._downmix import DownmixStrategy
+from ._files import PcmFormat
 from ._results import ChunkedDecisionsResult, ChunkResult, ChunkStatus
 
 __all__ = [
@@ -15,5 +16,6 @@ __all__ = [
     "ChunkStatus",
     "ChunkedDecisionsResult",
     "DownmixStrategy",
+    "PcmFormat",
     "iter_audio_chunks",
 ]

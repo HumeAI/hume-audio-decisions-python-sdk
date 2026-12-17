@@ -612,3 +612,63 @@ def test_resume_ms_is_an_int_when_start_ms_is_an_integer_that_is_not_an_int(crea
     assert type(result.start_ms) is int
     assert type(result.resume_ms) is int
     assert result.resume_ms == 1500
+
+
+@pytest.mark.parametrize("strategy", ["mix", "first_channel", None])
+def test_pcm_uploads_and_chunks(
+    create: _Create, create_chunked: _CreateChunked, strategy: typing.Optional[str]
+) -> None:
+    raw = struct.pack("<hh", -1, 15000) * 32000
+    options: typing.Dict[str, typing.Any] = {"pcm": {"sample_rate": 16000, "channels": 2}}
+    if strategy != "mix":
+        options["downmix_strategy"] = strategy
+    part = create(raw, **options)
+    requests: typing.List[httpx.Request] = []
+    assert create_chunked(requests, file=raw, max_chunk_ms=1000, **options).complete
+    assert len(requests) == 2
+    for sent, frames in [(part, 32000), *[(_parts(r)["file"], 16000) for r in requests]]:
+        data = typing.cast(bytes, sent.get_payload(decode=True))
+        if strategy == "mix":
+            assert sent.get_content_type() == "audio/wav"
+            assert struct.unpack_from("<HHI", data, 20) == (3, 1, 16000)
+            start = data.index(b"data") + 8
+            assert len(data) == start + frames * 4
+            assert struct.unpack_from("<f", data, start)[0] == pytest.approx(14999 / (2**0.5 * 32768))
+        else:
+            assert sent.get_content_type() == "audio/pcm"
+            assert sent.get_param("rate") == "16000"
+            assert sent.get_param("channels") == ("2" if strategy is None else "1")
+            assert data == (raw[: frames * 4] if strategy is None else b"\xff\xff" * frames)
+
+
+@pytest.mark.parametrize("rate", [44100, 48000])
+def test_pcm_resamples_like_wav(create: _Create, rate: int) -> None:
+    data = random.Random(1).randbytes(rate * 4)
+    sent = create(data, pcm={"sample_rate": rate, "channels": 2})
+    wav = create(wav_file(data=data, sample_rate=rate, channels=2))
+    assert sent.get_payload(decode=True) == wav.get_payload(decode=True)
+
+
+@pytest.mark.parametrize(
+    "fmt",
+    [
+        {},
+        {"channels": 1},
+        {"sample_rate": 16000},
+        {"sample_rate": 16000, "channels": 3},
+        {"sample_rate": 123, "channels": 2},
+    ],
+)
+def test_invalid_pcm_is_never_sent(create: _Create, create_chunked: _CreateChunked, fmt: typing.Dict[str, int]) -> None:
+    requests: typing.List[httpx.Request] = []
+    with pytest.raises(ValueError, match="pcm"):
+        create(bytes(8), pcm=fmt)
+    with pytest.raises(ValueError, match="pcm"):
+        create_chunked(requests, file=bytes(8), max_chunk_ms=1000, pcm=fmt)
+    assert not requests
+
+
+@pytest.mark.parametrize("data", [b"", b"a", b"ab"])
+def test_pcm_needs_complete_frames(create: _Create, data: bytes) -> None:
+    with pytest.raises(ValueError, match="frames"):
+        create(data, pcm={"sample_rate": 16000, "channels": 2}, downmix_strategy=None)

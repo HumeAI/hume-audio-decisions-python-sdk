@@ -37,7 +37,7 @@ Keep API keys on a server. To use the API from a web page, relay through your se
 
 ## Preparing audio
 
-Each request takes one MP3 or WAV file up to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
+Each request takes one MP3, WAV, or raw PCM recording from 1 second to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
 
 The model hears audio at 16 kHz in one channel: the API resamples every file and mixes its channels into one before the model processes it. To make uploads smaller, the SDK does the same to a WAV file before sending it, in `create` and in the chunked methods. Resampled audio is written as 32-bit floating point, the format the API converts every file to, so loud audio is not clipped. `downmix_strategy` sets how:
 
@@ -46,6 +46,27 @@ The model hears audio at 16 kHz in one channel: the API resamples every file and
 3. `None` sends the file as it is.
 
 MP3 files and WAV files the SDK cannot read, such as compressed WAV, are always sent as they are, and so is every file sent with `with_raw_response.create`.
+
+### Raw PCM
+
+Pass headerless signed 16-bit little-endian samples as `file` and describe them with `pcm`. Set the sample rate to 16000, 44100, or 48000 Hz and the channel count to 1 or 2. For stereo, interleave left and right samples. Each frame must contain one sample per channel.
+
+Both `create` and `create_chunked` mix PCM to 16 kHz mono by default. Set `downmix_strategy="first_channel"` to select the first channel or `downmix_strategy=None` to upload the samples unchanged. The same options work with the async client.
+
+```python
+from pathlib import Path
+from hume_audio_decisions import DecisionsClient, DecisionsRequest, Question_Noul
+
+client = DecisionsClient()
+request = DecisionsRequest(questions={"q": Question_Noul(instructions="Is the speaker laughing?")})
+audio = Path("clip.pcm").read_bytes()
+response = client.decisions.create(
+    request=request, file=audio, pcm={"sample_rate": 48000, "channels": 2}, downmix_strategy=None
+)
+print(response.run_id)
+```
+
+For a longer recording, call `client.decisions.create_chunked` with the same arguments and `max_chunk_ms=60000`.
 
 ## Quickstart
 

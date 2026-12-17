@@ -4,7 +4,7 @@ import asyncio
 import typing
 
 from .. import core
-from ..audio_helpers import ChunkedDecisionsResult, ChunkResult, ChunkSplit, DownmixStrategy
+from ..audio_helpers import ChunkedDecisionsResult, ChunkResult, ChunkSplit, DownmixStrategy, PcmFormat
 from ..audio_helpers._files import downmix_file
 from ..audio_helpers._results import iter_send_chunks, iter_send_chunks_async
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
@@ -40,6 +40,7 @@ class DecisionsClient:
         request: DecisionsRequest,
         file: core.File,
         downmix_strategy: typing.Optional[DownmixStrategy] = "mix",
+        pcm: typing.Optional[PcmFormat] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DecisionsResponse:
         """
@@ -53,6 +54,10 @@ class DecisionsClient:
 
         file : core.File
             See core.File for more documentation
+
+        pcm : typing.Optional[PcmFormat]
+            For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
+            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is sent: "mix", the default, mixes it the way the API does, so the
@@ -119,7 +124,7 @@ class DecisionsClient:
         )
         """
         _response = self._raw_client.create(
-            request=request, file=downmix_file(file, downmix_strategy), request_options=request_options
+            request=request, file=downmix_file(file, downmix_strategy, pcm), request_options=request_options
         )
         return _response.data
 
@@ -215,6 +220,7 @@ class DecisionsClient:
         end_ms: typing.Optional[int] = None,
         split: ChunkSplit = "even",
         downmix_strategy: typing.Optional[DownmixStrategy] = "mix",
+        pcm: typing.Optional[PcmFormat] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.Iterator[ChunkResult]:
         """
@@ -232,7 +238,7 @@ class DecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
@@ -248,6 +254,10 @@ class DecisionsClient:
             "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
             remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
             billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+
+        pcm : typing.Optional[PcmFormat]
+            For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
+            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
@@ -306,6 +316,7 @@ class DecisionsClient:
             end_ms=end_ms,
             split=split,
             downmix_strategy=downmix_strategy,
+            pcm=pcm,
         )
 
     def create_chunked(
@@ -318,6 +329,7 @@ class DecisionsClient:
         end_ms: typing.Optional[int] = None,
         split: ChunkSplit = "even",
         downmix_strategy: typing.Optional[DownmixStrategy] = "mix",
+        pcm: typing.Optional[PcmFormat] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> ChunkedDecisionsResult:
         """
@@ -337,7 +349,7 @@ class DecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
@@ -353,6 +365,10 @@ class DecisionsClient:
             "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
             remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
             billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+
+        pcm : typing.Optional[PcmFormat]
+            For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
+            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
@@ -410,6 +426,7 @@ class DecisionsClient:
                 end_ms=end_ms,
                 split=split,
                 downmix_strategy=downmix_strategy,
+                pcm=pcm,
                 request_options=request_options,
             ),
             start_ms=start_ms,
@@ -437,6 +454,7 @@ class AsyncDecisionsClient:
         request: DecisionsRequest,
         file: core.File,
         downmix_strategy: typing.Optional[DownmixStrategy] = "mix",
+        pcm: typing.Optional[PcmFormat] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DecisionsResponse:
         """
@@ -450,6 +468,10 @@ class AsyncDecisionsClient:
 
         file : core.File
             See core.File for more documentation
+
+        pcm : typing.Optional[PcmFormat]
+            For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
+            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is sent: "mix", the default, mixes it the way the API does, so the
@@ -523,9 +545,9 @@ class AsyncDecisionsClient:
 
         asyncio.run(main())
         """
-        if downmix_strategy is not None:
+        if downmix_strategy is not None or pcm is not None:
             # Mixing down a long recording takes long enough to hold up the event loop.
-            file = await asyncio.to_thread(downmix_file, file, downmix_strategy)
+            file = await asyncio.to_thread(downmix_file, file, downmix_strategy, pcm)
         _response = await self._raw_client.create(request=request, file=file, request_options=request_options)
         return _response.data
 
@@ -629,6 +651,7 @@ class AsyncDecisionsClient:
         end_ms: typing.Optional[int] = None,
         split: ChunkSplit = "even",
         downmix_strategy: typing.Optional[DownmixStrategy] = "mix",
+        pcm: typing.Optional[PcmFormat] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.AsyncIterator[ChunkResult]:
         """
@@ -646,7 +669,7 @@ class AsyncDecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
@@ -662,6 +685,10 @@ class AsyncDecisionsClient:
             "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
             remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
             billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+
+        pcm : typing.Optional[PcmFormat]
+            For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
+            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
@@ -728,6 +755,7 @@ class AsyncDecisionsClient:
             end_ms=end_ms,
             split=split,
             downmix_strategy=downmix_strategy,
+            pcm=pcm,
         )
 
     async def create_chunked(
@@ -740,6 +768,7 @@ class AsyncDecisionsClient:
         end_ms: typing.Optional[int] = None,
         split: ChunkSplit = "even",
         downmix_strategy: typing.Optional[DownmixStrategy] = "mix",
+        pcm: typing.Optional[PcmFormat] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> ChunkedDecisionsResult:
         """
@@ -759,7 +788,7 @@ class AsyncDecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
@@ -775,6 +804,10 @@ class AsyncDecisionsClient:
             "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
             remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
             billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+
+        pcm : typing.Optional[PcmFormat]
+            For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
+            and channels (1 or 2, interleaved). Defaults to mixing PCM to 16 kHz mono.
 
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
@@ -842,6 +875,7 @@ class AsyncDecisionsClient:
                     end_ms=end_ms,
                     split=split,
                     downmix_strategy=downmix_strategy,
+                    pcm=pcm,
                     request_options=request_options,
                 )
             ],
