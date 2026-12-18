@@ -37,7 +37,7 @@ Keep API keys on a server. To use the API from a web page, relay through your se
 
 ## Preparing audio
 
-Each request takes one MP3 or WAV file up to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
+Each request takes one MP3, WAV, or raw PCM recording from 1 second to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
 
 The model hears audio at 16 kHz in one channel: the API resamples every file and mixes its channels into one before the model processes it. To make uploads smaller, the SDK does the same to a WAV file before sending it, in `create` and in the chunked methods. Resampled audio is written as 32-bit floating point, the format the API converts every file to, so loud audio is not clipped. `downmix_strategy` sets how:
 
@@ -46,6 +46,29 @@ The model hears audio at 16 kHz in one channel: the API resamples every file and
 3. `None` sends the file as it is.
 
 MP3 files and WAV files the SDK cannot read, such as compressed WAV, are always sent as they are, and so is every file sent with `with_raw_response.create`.
+
+### Raw PCM
+
+Capture microphone audio in mono. The model uses one channel, and mono PCM uses half the bandwidth of stereo at the same sample rate. Pass headerless signed 16-bit little-endian samples as `file` and set the rate in `pcm` to 16000, 44100, or 48000 Hz. The same options work with the async client.
+
+Both `create` and `create_chunked` mix PCM to 16 kHz mono by default. If you already have interleaved stereo PCM, set `channels` to 2 and use the default mix or `downmix_strategy="first_channel"` to keep only the left channel.
+
+The API accepts only mono raw PCM. To send samples unchanged, use `downmix_strategy=None` with mono input as shown below. The SDK rejects stereo PCM with this setting before upload. To send stereo unchanged, use a WAV file and omit `pcm`.
+
+```python
+from pathlib import Path
+from hume_audio_decisions import DecisionsClient, DecisionsRequest, Question_Noul
+
+client = DecisionsClient()
+request = DecisionsRequest(questions={"q": Question_Noul(instructions="Is the speaker laughing?")})
+audio = Path("clip.pcm").read_bytes()
+response = client.decisions.create(
+    request=request, file=audio, pcm={"sample_rate": 48000, "channels": 1}, downmix_strategy=None
+)
+print(response.run_id)
+```
+
+For a longer recording, call `client.decisions.create_chunked` with the same arguments and `max_chunk_ms=60000`.
 
 ## Quickstart
 

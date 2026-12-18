@@ -5,7 +5,44 @@ import typing
 
 from ..core.file import File, FileContent
 from ._downmix import DownmixStrategy, check_downmix_strategy, downmix_wav
-from ._wav import is_wav, parse_wav, wav_chunk
+from ._integers import check_integer
+from ._wav import WavAudio, is_wav, parse_wav, samples_wav, wav_chunk
+
+
+class PcmFormat(typing.TypedDict):
+    """Headerless signed 16-bit little-endian samples. Interleaved stereo requires downmixing."""
+
+    sample_rate: int
+    channels: int
+
+
+def prepare_pcm(
+    file: File, pcm: PcmFormat, strategy: typing.Optional[DownmixStrategy]
+) -> typing.Tuple[memoryview, WavAudio]:
+    if not isinstance(file, bytes):
+        raise TypeError("For PCM, pass file as bytes.")
+    if not isinstance(pcm, dict) or set(pcm) != {"sample_rate", "channels"}:
+        raise ValueError("pcm requires sample_rate and channels.")
+    rate = check_integer("pcm.sample_rate", pcm["sample_rate"])
+    channels = check_integer("pcm.channels", pcm["channels"])
+    if rate not in (16000, 44100, 48000):
+        raise ValueError("pcm.sample_rate must be 16000, 44100 or 48000 Hz.")
+    if channels not in (1, 2):
+        raise ValueError("pcm.channels must be 1 or 2.")
+    if channels == 2 and strategy is None:
+        raise ValueError('Raw PCM uploads require mono audio. Use downmix_strategy="mix" or send a stereo WAV.')
+    frames, remainder = divmod(len(file), 2 * channels)
+    if not frames or remainder:
+        raise ValueError("PCM must contain complete, nonempty frames of one 16-bit sample per channel.")
+    audio = samples_wav(channels, rate, 2, False, frames)
+    return downmix_wav(memoryview(file), audio, strategy, force_mono=True)
+
+
+def pcm_upload(data: bytes, audio: WavAudio) -> File:
+    # A mix can exceed full scale. Keep it in a float WAV, never label it as raw int16.
+    if audio.is_float:
+        return ("audio.wav", data, "audio/wav")
+    return ("audio.pcm", data, f"audio/pcm;rate={audio.sample_rate};channels={audio.channels}")
 
 
 def read_file(file: File) -> typing.Tuple[memoryview, bool]:
@@ -29,9 +66,15 @@ def with_content(file: File, data: bytes) -> File:
     return (file[0], data, *file[2:])
 
 
-def downmix_file(file: File, downmix_strategy: typing.Optional[DownmixStrategy]) -> File:
+def downmix_file(
+    file: File, downmix_strategy: typing.Optional[DownmixStrategy], pcm: typing.Optional[PcmFormat] = None
+) -> File:
     """`file` with a WAV recording mixed down as `downmix_strategy` asks, to send with `create`."""
     check_downmix_strategy(downmix_strategy)
+    if pcm is not None:
+        samples, audio = prepare_pcm(file, pcm, downmix_strategy)
+        data_bytes = wav_chunk(samples, audio, 0, audio.sample_count) if audio.is_float else bytes(samples)
+        return pcm_upload(data_bytes, audio)
     if downmix_strategy is None:
         return file
     data, _ = read_file(file)
