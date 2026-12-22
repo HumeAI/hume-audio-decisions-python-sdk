@@ -8,12 +8,12 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 class RunReceived(UniversalBaseModel):
     """
-    The `file` part a run received, and the input tokens it was billed.
+    The audio a run received, and the input tokens it was billed.
     """
 
     file_bytes: int = pydantic.Field()
     """
-    The size of the `file` part as sent, in bytes.
+    The size of the audio as sent, in bytes. For a request with several files, it is their total size.
     """
 
     input_tokens: typing.Optional[int] = pydantic.Field(default=None)

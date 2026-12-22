@@ -25,6 +25,7 @@ from ..errors.unsupported_media_type_error import UnsupportedMediaTypeError
 from ..types.decisions_request import DecisionsRequest
 from ..types.decisions_response import DecisionsResponse
 from ..types.error import Error
+from ..types.file_duration import FileDuration
 from ..types.gateway_error import GatewayError
 from ..types.input_tokens_response import InputTokensResponse
 from ..types.questions import Questions
@@ -39,23 +40,39 @@ class RawDecisionsClient:
         self._client_wrapper = client_wrapper
 
     def create(
-        self, *, request: DecisionsRequest, file: core.File, request_options: typing.Optional[RequestOptions] = None
+        self,
+        *,
+        request: DecisionsRequest,
+        file: typing.Optional[core.File] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DecisionsResponse]:
         """
-        Asks questions about one audio file and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
-
-        All the questions in a request are answered in one model inference, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To evaluate several files, send one request per file.
-
+        Asks questions about one or more audio files and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
+        
+        All the questions in a request are answered together, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To ask the same questions about many files, send one request per file.
+        
+        ## Several files
+        
+        To compare files, upload each MP3 or WAV file in a part you name, in place of the `file` part, and mark where each one plays by writing its part name in double braces, such as `{{take_a}}`. A marker can go in a question's `instructions`, in a `noul` question's `true` or `false`, or be the whole `description` of a `choice` option, which makes the file that option.
+        
+        ```bash
+        curl https://api.cloud.hume.ai/v0/decisions/file \\
+          -H "X-Hume-Api-Key: $HUME_API_KEY" \\
+          -F 'request={"questions":{"natural":{"type":"choice","instructions":"Which take sounds more natural?","criteria":[{"name":"take_a","description":"{{take_a}}"},{"name":"take_b","description":"{{take_b}}"}]}}};type=application/json' \\
+          -F take_a=@take_a.wav \\
+          -F take_b=@take_b.wav
+        ```
+        
         Parameters
         ----------
         request : DecisionsRequest
-
-        file : core.File
+        
+        file : typing.Optional[core.File]
             See core.File for more documentation
-
+        
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
-
+        
         Returns
         -------
         HttpResponse[DecisionsResponse]
@@ -67,7 +84,11 @@ class RawDecisionsClient:
             data={},
             files={
                 "request": (None, json.dumps(jsonable_encoder(request)), "application/json"),
-                "file": core.with_content_type(file=file, default_content_type="audio/*"),
+                **(
+                    {"file": core.with_content_type(file=file, default_content_type="audio/*")}
+                    if file is not None
+                    else {}
+                ),
             },
             request_options=request_options,
             omit=OMIT,
@@ -194,23 +215,27 @@ class RawDecisionsClient:
     def input_tokens(
         self,
         *,
-        audio_duration_ms: int,
         questions: Questions,
+        audio_duration_ms: typing.Optional[int] = OMIT,
+        files: typing.Optional[typing.Dict[str, FileDuration]] = OMIT,
         context: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[InputTokensResponse]:
         """
-        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus `audio_duration_ms`, the duration of the audio file in milliseconds.
+        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus the duration of the audio in milliseconds: `audio_duration_ms` for a request with one file, or `files` for a request with several.
 
         Parameters
         ----------
-        audio_duration_ms : int
-            The duration of the audio file the decisions request would send, in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
-
         questions : Questions
 
+        audio_duration_ms : typing.Optional[int]
+            For a request with one file, uploaded as `file`: its duration in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
+
+        files : typing.Optional[typing.Dict[str, FileDuration]]
+            For a request with several files: the duration of each, keyed by the name of the part it would be uploaded in. An error in one file names it in `param`, such as `/files/take_a`.
+
         context : typing.Optional[str]
-            Background information the model considers alongside the audio, such as the setting or who is speaking.
+            Background information the model considers alongside the audio, such as the setting or who is speaking. It cannot mark a file.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -225,6 +250,9 @@ class RawDecisionsClient:
             method="POST",
             json={
                 "audio_duration_ms": audio_duration_ms,
+                "files": convert_and_respect_annotation_metadata(
+                    object_=files, annotation=typing.Dict[str, FileDuration], direction="write"
+                ),
                 "context": context,
                 "questions": convert_and_respect_annotation_metadata(
                     object_=questions, annotation=Questions, direction="write"
@@ -264,6 +292,17 @@ class RawDecisionsClient:
                         GatewayError,
                         parse_obj_as(
                             type_=GatewayError,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        Error,
+                        parse_obj_as(
+                            type_=Error,  # type: ignore
                             object_=_response.json(),
                         ),
                     ),
@@ -338,23 +377,39 @@ class AsyncRawDecisionsClient:
         self._client_wrapper = client_wrapper
 
     async def create(
-        self, *, request: DecisionsRequest, file: core.File, request_options: typing.Optional[RequestOptions] = None
+        self,
+        *,
+        request: DecisionsRequest,
+        file: typing.Optional[core.File] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DecisionsResponse]:
         """
-        Asks questions about one audio file and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
-
-        All the questions in a request are answered in one model inference, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To evaluate several files, send one request per file.
-
+        Asks questions about one or more audio files and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
+        
+        All the questions in a request are answered together, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To ask the same questions about many files, send one request per file.
+        
+        ## Several files
+        
+        To compare files, upload each MP3 or WAV file in a part you name, in place of the `file` part, and mark where each one plays by writing its part name in double braces, such as `{{take_a}}`. A marker can go in a question's `instructions`, in a `noul` question's `true` or `false`, or be the whole `description` of a `choice` option, which makes the file that option.
+        
+        ```bash
+        curl https://api.cloud.hume.ai/v0/decisions/file \\
+          -H "X-Hume-Api-Key: $HUME_API_KEY" \\
+          -F 'request={"questions":{"natural":{"type":"choice","instructions":"Which take sounds more natural?","criteria":[{"name":"take_a","description":"{{take_a}}"},{"name":"take_b","description":"{{take_b}}"}]}}};type=application/json' \\
+          -F take_a=@take_a.wav \\
+          -F take_b=@take_b.wav
+        ```
+        
         Parameters
         ----------
         request : DecisionsRequest
-
-        file : core.File
+        
+        file : typing.Optional[core.File]
             See core.File for more documentation
-
+        
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
-
+        
         Returns
         -------
         AsyncHttpResponse[DecisionsResponse]
@@ -366,7 +421,11 @@ class AsyncRawDecisionsClient:
             data={},
             files={
                 "request": (None, json.dumps(jsonable_encoder(request)), "application/json"),
-                "file": core.with_content_type(file=file, default_content_type="audio/*"),
+                **(
+                    {"file": core.with_content_type(file=file, default_content_type="audio/*")}
+                    if file is not None
+                    else {}
+                ),
             },
             request_options=request_options,
             omit=OMIT,
@@ -493,23 +552,27 @@ class AsyncRawDecisionsClient:
     async def input_tokens(
         self,
         *,
-        audio_duration_ms: int,
         questions: Questions,
+        audio_duration_ms: typing.Optional[int] = OMIT,
+        files: typing.Optional[typing.Dict[str, FileDuration]] = OMIT,
         context: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[InputTokensResponse]:
         """
-        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus `audio_duration_ms`, the duration of the audio file in milliseconds.
+        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus the duration of the audio in milliseconds: `audio_duration_ms` for a request with one file, or `files` for a request with several.
 
         Parameters
         ----------
-        audio_duration_ms : int
-            The duration of the audio file the decisions request would send, in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
-
         questions : Questions
 
+        audio_duration_ms : typing.Optional[int]
+            For a request with one file, uploaded as `file`: its duration in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
+
+        files : typing.Optional[typing.Dict[str, FileDuration]]
+            For a request with several files: the duration of each, keyed by the name of the part it would be uploaded in. An error in one file names it in `param`, such as `/files/take_a`.
+
         context : typing.Optional[str]
-            Background information the model considers alongside the audio, such as the setting or who is speaking.
+            Background information the model considers alongside the audio, such as the setting or who is speaking. It cannot mark a file.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -524,6 +587,9 @@ class AsyncRawDecisionsClient:
             method="POST",
             json={
                 "audio_duration_ms": audio_duration_ms,
+                "files": convert_and_respect_annotation_metadata(
+                    object_=files, annotation=typing.Dict[str, FileDuration], direction="write"
+                ),
                 "context": context,
                 "questions": convert_and_respect_annotation_metadata(
                     object_=questions, annotation=Questions, direction="write"
@@ -563,6 +629,17 @@ class AsyncRawDecisionsClient:
                         GatewayError,
                         parse_obj_as(
                             type_=GatewayError,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 402:
+                raise PaymentRequiredError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        Error,
+                        parse_obj_as(
+                            type_=Error,  # type: ignore
                             object_=_response.json(),
                         ),
                     ),

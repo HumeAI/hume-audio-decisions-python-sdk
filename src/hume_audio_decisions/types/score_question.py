@@ -13,7 +13,7 @@ class ScoreQuestion(UniversalBaseModel):
 
     instructions: str = pydantic.Field()
     """
-    The question, written in natural language.
+    The question, written in natural language. In a request with several files, it can mark one file, such as `{{take_a}}`, which plays at that point in the text.
     """
 
     criteria: typing.List[str] = pydantic.Field()
