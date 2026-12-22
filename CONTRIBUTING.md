@@ -65,13 +65,13 @@ The following directories contain generated code:
 
 Some of the SDK is written by hand rather than generated:
 
-1. `src/hume_audio_decisions/audio_helpers`, `tests/custom` and `LICENSE`, which are listed in `.fernignore`.
+1. `src/hume_audio_decisions/audio_helpers`, `src/hume_audio_decisions/decisions/client.py`, `tests/custom` and `LICENSE`, which are listed in `.fernignore`. `client.py` holds the `downmix_strategy` and `pcm` parameters of `create` and the `iter_create_chunked` and `create_chunked` methods. Fern Replay cannot keep them: it refuses to store a file that contains `api_key="YOUR_API_KEY"`, as the examples in `client.py` do. Add what is new in the generated `raw_client.py` to `client.py` by hand. A test fails until its methods and parameters match, but nothing checks the docstrings.
 2. These changes to generated files:
-   1. In `src/hume_audio_decisions/decisions/client.py`, the `downmix_strategy` parameter of `create` and the `iter_create_chunked` and `create_chunked` methods, in both `DecisionsClient` and `AsyncDecisionsClient`.
+   1. In `src/hume_audio_decisions/decisions/raw_client.py`, `create` requires `file`, and its docstring says that the SDK sends one file. `reference.md` says the same.
    2. The `numpy` dependency in `pyproject.toml`, `requirements.txt` and `poetry.lock`.
    3. The ffmpeg install step and the build and publish jobs in `.github/workflows/ci.yml`.
 
-Regeneration rewrites the generated files. Fern Replay applies the committed changes to them again and records them in `.fern/replay.lock`, but check each regeneration for them. The tests in `tests/custom` fail if the client methods, the `numpy` dependency or the ffmpeg install step are missing, while nothing fails if the build and publish jobs are lost.
+Regeneration rewrites the generated files. Fern Replay applies the committed changes to them again and records them in `.fern/replay.lock`, but check each regeneration for them. The tests in `tests/custom` fail if one of them is missing, except for the text in `reference.md` and the docstrings.
 
 ### Merging Pull Requests
 
@@ -80,7 +80,9 @@ Pull requests are merged by squash or rebase. The method decides what Fern Repla
 1. Squash-merge a pull request that changes generated files, so that Replay records the change as one patch on top of the current generation.
 2. Squash-merge a regeneration pull request, which Fern opens from a `fern-bot/` branch, when it passes as Fern opened it.
 3. When a regeneration drops or breaks a change, push the fix to the regeneration branch as a commit of its own and rebase-merge the pull request. Rebasing keeps the fix as your commit, which Replay records at the next regeneration. Squashing would fold it into a commit that GitHub can credit to Fern's bot, and the next regeneration would lose it.
-4. When a regeneration pull request reports a conflict, resolve it on the regeneration branch and run `fern replay resolve`, which records the resolved changes in `.fern/replay.lock` and commits them. Push that commit, and the pull request can then be squash-merged.
+4. When a regeneration pull request reports a conflict, resolve it on the regeneration branch and run `fern replay resolve`, which records the resolved changes in `.fern/replay.lock` and commits them. Check the patches it records: it can store one that repeats part of a file, and it leaves out files that no patch in the lock names. Each hand-changed file should have one patch, equal to its diff from the `[fern-generated]` commit. Push that commit, and the pull request can then be squash-merged.
+5. Merge a regeneration pull request soon after fixing it. The next change to the API definition force-pushes its branch, which drops the fixes.
+6. Set a version that is not a patch bump with the `version` input of the Generate Audio Decisions Python SDK workflow in `HumeAI/fern-config`, not by editing it here. Replay records an edited version as a hand-made change, which conflicts at every regeneration.
 
 ### How to Customize
 
