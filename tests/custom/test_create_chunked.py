@@ -277,9 +277,39 @@ def test_async_flac_chunks_are_built_off_the_event_loop(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(FlacAudio, "chunk", check_thread)
     client = AsyncDecisionsClient(api_key="test", httpx_client=httpx.AsyncClient(transport=_transport([], _succeeded)))
-    audio = (_ASSETS / "embedded-sync.flac").read_bytes()
-    asyncio.run(client.decisions.create_chunked(request=_REQUEST, file=audio, max_chunk_ms=1))
-    assert built == [0, 1]
+    audio = (_ASSETS / "tone_16k.flac").read_bytes()
+    asyncio.run(client.decisions.create_chunked(request=_REQUEST, file=audio, max_chunk_ms=1500))
+    assert built == [0, 75]
+
+
+def test_flac_uploads_rebalance_short_chunks_before_sending(create_chunked: _CreateChunked) -> None:
+    # 12 blocks of 4096 samples and a short final block of 3120, at 16 kHz.
+    audio = (_ASSETS / "short-final.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    result = create_chunked(requests, file=audio, max_chunk_ms=1280)
+    assert [(c.start_ms, c.end_ms) for c in result.chunks] == [(0, 1024), (1024, 2048), (2048, 3267)]
+    assert len(requests) == 3
+
+
+def test_flac_uploads_reject_short_chunks_before_sending(create_chunked: _CreateChunked) -> None:
+    audio = (_ASSETS / "short-final.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    for split, limit in [("fixed", 1280), ("even", 1100)]:
+        with pytest.raises(ValueError, match="one second"):
+            create_chunked(requests, file=audio, max_chunk_ms=limit, split=split)
+    assert not requests
+    chunks = iter_audio_chunks(audio, max_chunk_ms=1280, split="fixed")
+    assert [c.end_ms - c.start_ms for c in chunks] == [1280, 1280, 707]
+
+
+@pytest.mark.parametrize("minimum,maximum", [(0, 320), (321, 320), (16, 16), (321, 321), (16, 320)])
+def test_rejects_invalid_flac_block_sizes(minimum: int, maximum: int, create_chunked: _CreateChunked) -> None:
+    audio = (_ASSETS / "tone_16k.flac").read_bytes()
+    damaged = audio[:8] + struct.pack(">HH", minimum, maximum) + audio[12:]
+    requests: typing.List[httpx.Request] = []
+    with pytest.raises(ValueError, match="block size"):
+        create_chunked(requests, file=damaged, max_chunk_ms=1500)
+    assert not requests
 
 
 def test_flac_range_and_byte_limit(monkeypatch: pytest.MonkeyPatch) -> None:

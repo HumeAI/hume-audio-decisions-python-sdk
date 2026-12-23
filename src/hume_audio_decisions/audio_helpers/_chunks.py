@@ -221,6 +221,7 @@ def plan_audio_chunks(
     split: ChunkSplit,
     downmix_strategy: typing.Optional[DownmixStrategy],
     pcm: typing.Optional[PcmFormat] = None,
+    for_upload: bool = False,
 ) -> typing.Iterator[PlannedChunk]:
     """Checks and plans the chunks `iter_audio_chunks` gives, without copying any chunk's data."""
     if split not in typing.get_args(ChunkSplit):
@@ -246,7 +247,7 @@ def plan_audio_chunks(
     offset = flac_offset(data)
     if offset is not None:
         flac = parse_flac(data, offset, first_channel=downmix_strategy == "first_channel")
-        return _flac_chunks(flac, max_chunk_ms, start, end_ms, split)
+        return _flac_chunks(flac, max_chunk_ms, start, end_ms, split, for_upload=for_upload)
     if is_mp3(data):
         return _mp3_chunks(data, parse_mp3(data), max_chunk_ms, start, end_ms, split)
     message = "Unsupported audio format. Only MP3, WAV and FLAC files can be split into chunks."
@@ -322,7 +323,13 @@ def _check_wav_size(wav: WavAudio, max_chunk_ms: int, range_samples: int) -> Non
 
 
 def _flac_chunks(
-    audio: FlacAudio, max_chunk_ms: int, start_ms: int, end_ms: typing.Optional[int], split: ChunkSplit
+    audio: FlacAudio,
+    max_chunk_ms: int,
+    start_ms: int,
+    end_ms: typing.Optional[int],
+    split: ChunkSplit,
+    *,
+    for_upload: bool,
 ) -> typing.Iterator[PlannedChunk]:
     samples = audio.samples
 
@@ -374,6 +381,31 @@ def _flac_chunks(
                 ):
                     break
                 cuts[i] = prev
+    # Standalone clips can be shorter than the API's one-second minimum.
+    if for_upload and any(samples[b] - samples[a] < audio.sample_rate for a, b in zip(cuts, cuts[1:])):
+        if split == "fixed":
+            raise ValueError('A fixed FLAC chunk is under one second. Try split="even" or adjust max_chunk_ms.')
+
+        # Frame rounding left a short chunk. For each end, remember the earliest reachable
+        # start that fits both caps. A later start can only make the chunk shorter.
+        previous = [-1] * (last + 1)
+        previous[first] = first
+        start = first
+        for end in range(first + 1, last + 1):
+            while start < end and (
+                previous[start] < 0 or samples[end] - samples[start] > longest or not fits(start, end)
+            ):
+                start += 1
+            if samples[end] - samples[start] >= audio.sample_rate:
+                previous[end] = start
+        if previous[last] < 0:
+            raise ValueError(
+                "FLAC uploads need at least one second per chunk. Increase max_chunk_ms or extend the range."
+            )
+        cuts = [last]
+        while cuts[-1] != first:
+            cuts.append(previous[cuts[-1]])
+        cuts.reverse()
     return _plan(zip(cuts, cuts[1:]), ms_at, audio.chunk)
 
 

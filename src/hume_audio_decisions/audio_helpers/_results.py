@@ -127,6 +127,7 @@ def iter_send_chunks(
         split=split,
         downmix_strategy=downmix_strategy,
         pcm=pcm,
+        for_upload=True,
     )
     return _send(create, file, chunks)
 
@@ -171,6 +172,7 @@ async def iter_send_chunks_async(
         split=split,
         downmix_strategy=downmix_strategy,
         pcm=pcm,
+        for_upload=True,
     )
     rule = _StopRule()
     for chunk in chunks:

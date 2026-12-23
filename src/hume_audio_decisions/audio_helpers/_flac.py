@@ -198,6 +198,8 @@ def parse_flac(source: memoryview, offset: int, *, first_channel: bool) -> FlacA
     data = source[offset:]
     if len(data) < HEADER_BYTES or int.from_bytes(data[4:8], "big") & 0x7FFFFFFF != 34:
         raise ValueError("Invalid FLAC STREAMINFO block.")
+    min_block = int.from_bytes(data[8:10], "big")
+    max_block = int.from_bytes(data[10:12], "big")
     rate = int.from_bytes(data[18:21], "big") >> 4
     channels = 1 + ((data[20] >> 1) & 7)
     depth = 1 + ((data[20] & 1) << 4) + (data[21] >> 4)
@@ -221,6 +223,8 @@ def parse_flac(source: memoryview, offset: int, *, first_channel: bool) -> FlacA
 
     sync = bytes(data[pos : pos + 2])
     audio = FlacAudio(data, rate, sync[1] == 0xF9, [pos], [0], [])
+    if not 16 <= min_block <= max_block or audio.variable != (min_block != max_block):
+        raise ValueError("Invalid FLAC STREAMINFO block sizes.")
     rates = (rate, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000)
     depths = (depth, 8, 12, 0, 16, 20, 24, 32)
     while pos < len(data):
@@ -249,11 +253,14 @@ def parse_flac(source: memoryview, offset: int, *, first_channel: bool) -> FlacA
             raise ValueError("FLAC frame bit depth does not match STREAMINFO.")
         size = _block_size(block, data[extra:rate_start])
         samples = audio.samples[-1] + size
-        if size > 65535 or samples > 0xFFFFFFFFF:
+        if samples > 0xFFFFFFFFF:
             raise ValueError("Invalid FLAC sample count.")
         end = _frame_end(data, header_end + 1, size, depth, assignment)
         if end > len(data) or _crc16(data[pos:end]):
             raise ValueError("Corrupt or truncated FLAC frame.")
+        # Only the final block may be shorter than the declared minimum.
+        if size > max_block or (size < min_block and end != len(data)):
+            raise ValueError("FLAC block size does not match STREAMINFO.")
         audio.header_ends.append(header_end)
         audio.samples.append(samples)
         pos = end
