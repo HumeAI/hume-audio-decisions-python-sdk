@@ -82,6 +82,7 @@ def downmix_file(
     if downmix_strategy == "first_channel":
         offset = flac_offset(data)
         if offset is not None:
+            # A mono STREAMINFO header alone cannot guarantee every frame is mono.
             parse_flac(data, offset, first_channel=True)
     if is_wav(data):
         try:

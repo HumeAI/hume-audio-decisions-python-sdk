@@ -393,6 +393,13 @@ def _flac_chunks(
                 ):
                     break
                 cuts[i] = prev
+    # Keep earlier fixed cuts intact. Give a short tail just enough whole frames to upload.
+    if for_upload and split == "fixed" and len(cuts) > 2 and samples[last] - samples[cuts[-2]] < audio.sample_rate:
+        for cut in range(cuts[-2] - 1, cuts[-3], -1):
+            if samples[last] - samples[cut] >= audio.sample_rate and can_cut(cut):
+                if samples[last] - samples[cut] <= longest and fits(cut, last):
+                    cuts[-2] = cut
+                break
     # Standalone clips can be shorter than the API's one-second minimum.
     if for_upload and any(samples[b] - samples[a] < audio.sample_rate for a, b in zip(cuts, cuts[1:])):
         if split == "fixed":

@@ -258,6 +258,12 @@ def parse_flac(source: memoryview, offset: int, *, first_channel: bool) -> FlacA
         end = _frame_end(data, header_end + 1, size, depth, assignment)
         if end > len(data) or _crc16(data[pos:end]):
             raise ValueError("Corrupt or truncated FLAC frame.")
+        # Recognize padding or an ID3v1 tag only after a complete, checksum-valid frame.
+        if end < len(data) and data[end] != 0xFF:
+            tail = data[end:]
+            if not (len(tail) == 128 and tail[:3] == b"TAG") and any(tail):
+                raise ValueError("Unexpected data after a FLAC frame.")
+            data = data[:end]
         # Only the final block may be shorter than the declared minimum.
         if size > max_block or (size < min_block and end != len(data)):
             raise ValueError("FLAC block size does not match STREAMINFO.")
