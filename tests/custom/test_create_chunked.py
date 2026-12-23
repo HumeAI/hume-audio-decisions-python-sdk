@@ -30,7 +30,7 @@ from hume_audio_decisions.audio_helpers import (
     _chunks,
     iter_audio_chunks,
 )
-from hume_audio_decisions.audio_helpers._flac import FlacAudio
+from hume_audio_decisions.audio_helpers._flac import FlacAudio, _FrameBits
 from hume_audio_decisions.core import ApiError
 
 _ASSETS = pathlib.Path(__file__).parent / "assets"
@@ -247,6 +247,13 @@ def test_uploads_standalone_flac_chunks(create_chunked: _CreateChunked) -> None:
         assert int.from_bytes(chunk[21:26], "big") & 0xFFFFFFFFF == 24000
         (again,) = iter_audio_chunks(chunk, max_chunk_ms=1500)
         assert again.data == chunk
+
+
+def test_flac_rice_codes_cross_byte_boundaries() -> None:
+    # Start after three bits. The first code has 13 leading zeros, the second has none.
+    bits = _FrameBits(memoryview(bytes([0b11100000, 0, 0b10010000])), pos=3)
+    assert bits.skip_rice(count=2, rice=2) == 19
+    assert bits.pos == 22
 
 
 def test_flac_sync_inside_verbatim_samples(create: _Create) -> None:

@@ -102,6 +102,16 @@ def _block_size(code: int, extra: memoryview) -> int:
     return 256 << (code - 8)
 
 
+# For each bit offset and byte, count bits through the first 1. Zero means
+# the unary code continues in the next byte.
+def _unary_lengths() -> typing.List[typing.List[int]]:
+    bits = [f"{byte:08b}" for byte in range(256)]
+    return [[byte[offset:].find("1") + 1 for byte in bits] for offset in range(8)]
+
+
+_UNARY_LENGTHS = _unary_lengths()
+
+
 # Sync bytes and even a valid CRC can occur inside samples. Walk the subframes
 # (RFC 9639 section 9.2) without decoding the audio to locate the real footer.
 @dataclasses.dataclass
@@ -116,22 +126,25 @@ class _FrameBits:
             self.pos += 1
         return value
 
-    def unary(self) -> int:
-        """Consume a run of zeros and the terminating one, returning its length in bits."""
-        start = self.pos
-        index, shift = divmod(start, 8)
-        byte = self.data[index] & (255 >> shift)
-        while not byte:
-            index += 1
-            byte = self.data[index]
-        self.pos = index * 8 + (8 - byte.bit_length()) + 1
-        return self.pos - start
+    def skip_rice(self, count: int, rice: int) -> int:
+        """Skip a partition of Rice codes and return the number of bits consumed."""
+        data, pos = self.data, self.pos
+        lengths = _UNARY_LENGTHS
+        for _ in range(count):
+            length = lengths[pos % 8][data[pos // 8]]
+            while not length:
+                pos += 8 - pos % 8
+                length = lengths[0][data[pos // 8]]
+            pos += length + rice
+        consumed = pos - self.pos
+        self.pos = pos
+        return consumed
 
     def skip_subframe(self, size: int, depth: int) -> None:
         header = self.read(8)
         kind = header >> 1
         if header & 1:
-            depth -= self.unary()  # Wasted low bits.
+            depth -= self.skip_rice(1, 0)  # Wasted bits use a single unary code.
         if depth <= 0:
             raise ValueError("Invalid FLAC subframe depth.")
         if kind in (0, 1):  # Constant or verbatim.
@@ -163,9 +176,7 @@ class _FrameBits:
                 bits = self.read(5)
                 self.pos += count * bits
             else:
-                for _ in range(count):
-                    self.unary()
-                    self.pos += rice
+                self.skip_rice(count, rice)
 
 
 def _frame_end(data: memoryview, start: int, size: int, depth: int, assignment: int) -> int:
