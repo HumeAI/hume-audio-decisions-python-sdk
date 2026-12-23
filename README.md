@@ -37,7 +37,7 @@ Keep API keys on a server. To use the API from a web page, relay through your se
 
 ## Preparing audio
 
-Each request takes one MP3, WAV, or raw PCM recording from 1 second to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
+Each request takes one MP3, WAV, FLAC, or raw PCM recording from 1 second to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
 
 The model hears audio at 16 kHz in one channel: the API resamples every file and mixes its channels into one before the model processes it. To make uploads smaller, the SDK does the same to a WAV file before sending it, in `create` and in the chunked methods. Resampled audio is written as 32-bit floating point, the format the API converts every file to, so loud audio is not clipped. `downmix_strategy` sets how:
 
@@ -46,6 +46,8 @@ The model hears audio at 16 kHz in one channel: the API resamples every file and
 3. `None` sends the file as it is.
 
 MP3 files and WAV files the SDK cannot read, such as compressed WAV, are always sent as they are, and so is every file sent with `with_raw_response.create`.
+
+Send native FLAC files directly without `pcm`. The SDK keeps the audio compressed. With `"first_channel"`, it accepts only mono FLAC because it cannot extract a channel from compressed audio.
 
 ### Raw PCM
 
@@ -102,7 +104,7 @@ for question_id, answer in response.answers.items():
         print(f"{question_id}: mean level {answer.score:.2f}, most often {answer.legend[most_likely]!r}")
 ```
 
-The tuple sets the file part's filename and content type; for an MP3 file, pass `audio/mpeg`. Each answer comes back under the ID you gave its question, with the `run_id` of the model run that produced the answers. A probability estimates the share of human raters who would give that answer, so a `noul` near 0.5 means raters would split, not that the model is unsure. `score` is the mean level, counted from 0, and `legend` maps each level index to the text you gave it. The [Python quickstart](https://dev.hume.ai/audio-decisions/docs/quickstart/python) walks through the request and the response.
+The tuple sets the file part's filename and content type. Use `audio/mpeg` for MP3 and `audio/flac` for FLAC. Each answer comes back under the ID you gave its question, with the `run_id` of the model run that produced the answers. A probability estimates the share of human raters who would give that answer, so a `noul` near 0.5 means raters would split, not that the model is unsure. `score` is the mean level, counted from 0, and `legend` maps each level index to the text you gave it. The [Python quickstart](https://dev.hume.ai/audio-decisions/docs/quickstart/python) walks through the request and the response.
 
 ## Questions
 
@@ -247,7 +249,7 @@ Each chunk's `start_ms` and `end_ms` give where it starts and ends in the record
 1. Use 300000, the longest chunk the API accepts, for the fewest requests.
 2. Use shorter chunks for answers about shorter stretches of the call. A `noul` or `score` answer describes its whole chunk, so with 60000 ms chunks each answer covers at most one minute.
 
-By default, the recording is cut into the fewest chunks that fit, of equal length, so the last chunk is not a short remainder: a 32-minute call at 300000 ms becomes 7 chunks of about 4 minutes 34 seconds, not 6 of 5 minutes and 1 of 2 minutes. Pass `split="fixed"` when chunks must be the same length in every recording, for example to count per 5 minutes across calls. Every chunk is then `max_chunk_ms` long except the last, which holds what remains and is billed like any other.
+By default, the SDK divides the recording as evenly as possible into the fewest chunks that fit. A 32-minute WAV file at 300000 ms gives 7 chunks of about 4 minutes 34 seconds each. With `split="fixed"`, the SDK fills each chunk up to `max_chunk_ms` where the format allows. The same WAV file gives 6 chunks of 5 minutes and a final 2-minute chunk. Each request is billed separately.
 
 A WAV recording takes its duration divided by `max_chunk_ms` requests, rounded up: a 32-minute call takes 7 at 300000 ms and 32 at 60000 ms. Each chunk must also fit the API's limit of 25,000,000 bytes per request. With the default `downmix_strategy`, 5 minutes of mono or stereo WAV always fits. A file that does not fit is cut into shorter chunks that do, so 16-bit stereo sent with `downmix_strategy=None` is cut into chunks of at most 136054 ms at 44.1 kHz and 124999 ms at 48 kHz. With `split="fixed"`, `create_chunked` instead raises a `ValueError` naming the largest `max_chunk_ms` that fits, before it sends anything.
 
@@ -279,8 +281,9 @@ To ask how much of the call something describes, count the chunks whose `noul` p
 
 1. A WAV file is cut between samples, after it is mixed down.
 2. An MP3 file is cut between frames, without being decoded, so chunks can differ in length by a frame or more; a frame lasts 24 to 72 ms. A frame can depend on the frames before it, so every chunk after the first starts with frames repeated from the end of the chunk before, usually a fraction of a second and up to about 2 seconds at the lowest bitrates. They count toward `max_chunk_ms` and are included in the chunk's `start_ms`, so a span near a cut can appear in both chunks. Most MP3 files also start with a few tens of milliseconds of silence that the encoder added and players skip. Times are measured from where a player starts the file, so the first chunk's `start_ms` can be below 0.
+3. A FLAC file is cut at frame boundaries without overlap or re-encoding. Each chunk is an independent FLAC file. The SDK omits file tags (including a trailing ID3v1 tag) and trailing zero padding. For uploads, each chunk must span at least one second and fit within 24 MB. The SDK chooses upload cuts that resume at the same frame from the rounded millisecond timestamp. The default split adjusts cuts to meet these requirements. A fixed upload moves the last cut earlier if needed to leave at least one second. If a frame crosses the requested boundary, even an exact multiple of the limit can require an extra chunk. If the requested split cannot meet the limits, the SDK raises a `ValueError` before uploading anything. `iter_audio_chunks` still allows shorter standalone clips.
 
-In both formats, an event that crosses a cut, such as the agent talking over the caller for a second or two around it, is heard in part by each chunk. A `span` question can return it as two shorter spans, as one that ends or starts at the cut, or not at all, and a `noul` answer about it can come out lower in both chunks than for audio that holds the whole event. The frames an MP3 chunk repeats are there so it can be decoded, and cannot be relied on to cover an event at a cut.
+In any format, an event that crosses a cut, such as the agent talking over the caller for a second or two around it, is heard in part by each chunk. A `span` question can return it as two shorter spans, as one that ends or starts at the cut, or not at all, and a `noul` answer about it can come out lower in both chunks than for audio that holds the whole event. The frames an MP3 chunk repeats are there so it can be decoded, and cannot be relied on to cover an event at a cut.
 
 ### Failures and resuming
 
@@ -328,7 +331,11 @@ With `AsyncDecisionsClient`, iterate with `async for`. The async iterator reads 
 
 ### Sending chunks yourself
 
-`iter_audio_chunks` in `hume_audio_decisions.audio_helpers` cuts a recording the same way, mixdown included, and yields each chunk's bytes with its `start_ms` and `end_ms`. Use it to send chunks some other way, such as several at a time with the async client:
+`iter_audio_chunks` in `hume_audio_decisions.audio_helpers` yields each standalone chunk's bytes and its `start_ms` and `end_ms` after any mixdown.
+
+For FLAC, standalone cuts can differ from upload cuts. A standalone chunk can be shorter than one second, so sending it to `create` can return `audio_too_short`. Use `create_chunked` or `iter_create_chunked` to enforce the one-second minimum and choose frame boundaries you can resume from.
+
+The following example sends several WAV chunks at a time with the async client.
 
 ```python
 import asyncio

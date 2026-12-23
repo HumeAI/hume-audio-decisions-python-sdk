@@ -71,7 +71,7 @@ Some of the SDK is written by hand rather than generated:
    2. The `numpy` dependency in `pyproject.toml`, `requirements.txt` and `poetry.lock`.
    3. The ffmpeg install step and the build and publish jobs in `.github/workflows/ci.yml`.
 
-Regeneration rewrites the generated files. Fern Replay applies the committed changes to them again and records them in `.fern/replay.lock`, but check each regeneration for them. The tests in `tests/custom` fail if one of them is missing, except for the text in `reference.md` and the docstrings.
+Regeneration rewrites the generated files. Fern Replay applies the committed changes to them again and records them in `.fern/replay.lock`, but check each regeneration for them. The tests in `tests/custom` check that the upload reference still lists FLAC. Review other wording and docstrings by hand.
 
 ### Merging Pull Requests
 

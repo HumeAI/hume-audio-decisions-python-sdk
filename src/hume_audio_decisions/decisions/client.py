@@ -56,7 +56,7 @@ class DecisionsClient:
         request : DecisionsRequest
 
         file : core.File
-            See core.File for more documentation
+            An MP3, WAV, or FLAC file, or raw bytes with pcm. See core.File for accepted input types.
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
@@ -66,8 +66,8 @@ class DecisionsClient:
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is sent: "mix", the default, mixes it the way the API does, so the
             model hears the same audio; "first_channel" keeps only the first channel; and None sends it as it is. MP3
-            files, and WAV files the SDK cannot read, are sent as they are. `audio_helpers.iter_audio_chunks` describes
-            each.
+            files and WAV files the SDK cannot read are sent as they are. FLAC is sent unchanged and must be
+            mono for "first_channel".
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -238,7 +238,7 @@ class DecisionsClient:
         """
         Cuts a recording longer than `create` accepts into chunks and sends each chunk to the model in its own `create` request. The recording is never sent as one file. The model processes each chunk independently, hearing only that chunk, so every answer describes its chunk alone and nothing combines the answers across chunks. Each request has its own `run_id` and its own billing. Each chunk's result is yielded as soon as its request is done, so it can be saved or reported before the next chunk is sent.
 
-        The chunks are cut by `audio_helpers.iter_audio_chunks`, which describes where cuts fall in MP3 and WAV files, and are sent one at a time, in order. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
+        The SDK sends chunks one at a time, in order. See `audio_helpers.iter_audio_chunks` for the split options. For FLAC, upload cuts can differ from standalone cuts so each chunk lasts at least one second and retries resume at the same frame. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
 
         The whole recording is read into memory before the first request, so that a file that cannot be split is rejected before anything is sent and billed. A WAV file is mixed down before it is cut, as `downmix_strategy` asks. Each chunk is copied only while its request is sent, so memory use stays near the size of the recording and its mixed-down copy. An hour of 16-bit stereo WAV at 48 kHz is about 690 MB, and about 230 MB once mixed down.
 
@@ -250,11 +250,11 @@ class DecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3, WAV, or FLAC file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
-            limit on the size of a WAV chunk.
+            limit on the size of a WAV or FLAC chunk.
 
         start_ms : typing.Optional[int]
             Where in the recording to start, in milliseconds. Defaults to the start of the recording.
@@ -263,9 +263,8 @@ class DecisionsClient:
             Where in the recording to stop, in milliseconds. Defaults to the end of the recording.
 
         split : typing.Literal["even", "fixed"]
-            "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
-            remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
-            billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+            "even" (default) balances chunk lengths. "fixed" fills each chunk up to `max_chunk_ms` where the
+            format allows. For FLAC, the SDK can move the last cut earlier to leave at least one second.
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
@@ -275,7 +274,7 @@ class DecisionsClient:
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
             model hears the same audio; "first_channel" keeps only the first channel; and None cuts it as it is. MP3
-            files are cut as they are. `audio_helpers.iter_audio_chunks` describes each.
+            and FLAC files stay compressed. FLAC must be mono for "first_channel".
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration, applied to every chunk's request.
@@ -350,7 +349,7 @@ class DecisionsClient:
 
         Sends the chunks as `iter_create_chunked` does and returns once every chunk is done. If the process stops partway through, the responses already received are lost although they were billed, so use `iter_create_chunked` to keep each response as it arrives.
 
-        The chunks are cut by `audio_helpers.iter_audio_chunks`, which describes where cuts fall in MP3 and WAV files, and are sent one at a time, in order. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
+        The SDK sends chunks one at a time, in order. See `audio_helpers.iter_audio_chunks` for the split options. For FLAC, upload cuts can differ from standalone cuts so each chunk lasts at least one second and retries resume at the same frame. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
 
         The whole recording is read into memory before the first request, so that a file that cannot be split is rejected before anything is sent and billed. A WAV file is mixed down before it is cut, as `downmix_strategy` asks. Each chunk is copied only while its request is sent, so memory use stays near the size of the recording and its mixed-down copy. An hour of 16-bit stereo WAV at 48 kHz is about 690 MB, and about 230 MB once mixed down.
 
@@ -362,11 +361,11 @@ class DecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3, WAV, or FLAC file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
-            limit on the size of a WAV chunk.
+            limit on the size of a WAV or FLAC chunk.
 
         start_ms : typing.Optional[int]
             Where in the recording to start, in milliseconds. Defaults to the start of the recording.
@@ -375,9 +374,8 @@ class DecisionsClient:
             Where in the recording to stop, in milliseconds. Defaults to the end of the recording.
 
         split : typing.Literal["even", "fixed"]
-            "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
-            remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
-            billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+            "even" (default) balances chunk lengths. "fixed" fills each chunk up to `max_chunk_ms` where the
+            format allows. For FLAC, the SDK can move the last cut earlier to leave at least one second.
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
@@ -387,7 +385,7 @@ class DecisionsClient:
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
             model hears the same audio; "first_channel" keeps only the first channel; and None cuts it as it is. MP3
-            files are cut as they are. `audio_helpers.iter_audio_chunks` describes each.
+            and FLAC files stay compressed. FLAC must be mono for "first_channel".
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration, applied to every chunk's request.
@@ -483,7 +481,7 @@ class AsyncDecisionsClient:
         request : DecisionsRequest
 
         file : core.File
-            See core.File for more documentation
+            An MP3, WAV, or FLAC file, or raw bytes with pcm. See core.File for accepted input types.
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
@@ -493,8 +491,8 @@ class AsyncDecisionsClient:
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is sent: "mix", the default, mixes it the way the API does, so the
             model hears the same audio; "first_channel" keeps only the first channel; and None sends it as it is. MP3
-            files, and WAV files the SDK cannot read, are sent as they are. `audio_helpers.iter_audio_chunks` describes
-            each.
+            files and WAV files the SDK cannot read are sent as they are. FLAC is sent unchanged and must be
+            mono for "first_channel".
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -682,7 +680,7 @@ class AsyncDecisionsClient:
         """
         Cuts a recording longer than `create` accepts into chunks and sends each chunk to the model in its own `create` request. The recording is never sent as one file. The model processes each chunk independently, hearing only that chunk, so every answer describes its chunk alone and nothing combines the answers across chunks. Each request has its own `run_id` and its own billing. Each chunk's result is yielded as soon as its request is done, so it can be saved or reported before the next chunk is sent.
 
-        The chunks are cut by `audio_helpers.iter_audio_chunks`, which describes where cuts fall in MP3 and WAV files, and are sent one at a time, in order. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
+        The SDK sends chunks one at a time, in order. See `audio_helpers.iter_audio_chunks` for the split options. For FLAC, upload cuts can differ from standalone cuts so each chunk lasts at least one second and retries resume at the same frame. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
 
         The whole recording is read into memory before the first request, so that a file that cannot be split is rejected before anything is sent and billed. A WAV file is mixed down before it is cut, as `downmix_strategy` asks. Each chunk is copied only while its request is sent, so memory use stays near the size of the recording and its mixed-down copy. An hour of 16-bit stereo WAV at 48 kHz is about 690 MB, and about 230 MB once mixed down.
 
@@ -694,11 +692,11 @@ class AsyncDecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3, WAV, or FLAC file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
-            limit on the size of a WAV chunk.
+            limit on the size of a WAV or FLAC chunk.
 
         start_ms : typing.Optional[int]
             Where in the recording to start, in milliseconds. Defaults to the start of the recording.
@@ -707,9 +705,8 @@ class AsyncDecisionsClient:
             Where in the recording to stop, in milliseconds. Defaults to the end of the recording.
 
         split : typing.Literal["even", "fixed"]
-            "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
-            remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
-            billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+            "even" (default) balances chunk lengths. "fixed" fills each chunk up to `max_chunk_ms` where the
+            format allows. For FLAC, the SDK can move the last cut earlier to leave at least one second.
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
@@ -719,7 +716,7 @@ class AsyncDecisionsClient:
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
             model hears the same audio; "first_channel" keeps only the first channel; and None cuts it as it is. MP3
-            files are cut as they are. `audio_helpers.iter_audio_chunks` describes each.
+            and FLAC files stay compressed. FLAC must be mono for "first_channel".
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration, applied to every chunk's request.
@@ -802,7 +799,7 @@ class AsyncDecisionsClient:
 
         Sends the chunks as `iter_create_chunked` does and returns once every chunk is done. If the process stops partway through, the responses already received are lost although they were billed, so use `iter_create_chunked` to keep each response as it arrives.
 
-        The chunks are cut by `audio_helpers.iter_audio_chunks`, which describes where cuts fall in MP3 and WAV files, and are sent one at a time, in order. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
+        The SDK sends chunks one at a time, in order. See `audio_helpers.iter_audio_chunks` for the split options. For FLAC, upload cuts can differ from standalone cuts so each chunk lasts at least one second and retries resume at the same frame. Each request asks the same questions with the same context. A span's times are measured from the start of its chunk, so add the chunk's `start_ms` to place it in the recording.
 
         The whole recording is read into memory before the first request, so that a file that cannot be split is rejected before anything is sent and billed. A WAV file is mixed down before it is cut, as `downmix_strategy` asks. Each chunk is copied only while its request is sent, so memory use stays near the size of the recording and its mixed-down copy. An hour of 16-bit stereo WAV at 48 kHz is about 690 MB, and about 230 MB once mixed down.
 
@@ -814,11 +811,11 @@ class AsyncDecisionsClient:
             Sent unchanged with every chunk.
 
         file : core.File
-            The recording, an MP3 or WAV file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
+            The recording, an MP3, WAV, or FLAC file or raw PCM bytes. Each chunk is uploaded with the filename, content type and headers given here.
 
         max_chunk_ms : int
             The longest a chunk can be, in milliseconds. `audio_helpers.iter_audio_chunks` gives its range and the
-            limit on the size of a WAV chunk.
+            limit on the size of a WAV or FLAC chunk.
 
         start_ms : typing.Optional[int]
             Where in the recording to start, in milliseconds. Defaults to the start of the recording.
@@ -827,9 +824,8 @@ class AsyncDecisionsClient:
             Where in the recording to stop, in milliseconds. Defaults to the end of the recording.
 
         split : typing.Literal["even", "fixed"]
-            "even", the default, cuts the fewest chunks that fit, of equal length, so the last chunk is not a short
-            remainder. "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains and is
-            billed like any other. `audio_helpers.iter_audio_chunks` describes both.
+            "even" (default) balances chunk lengths. "fixed" fills each chunk up to `max_chunk_ms` where the
+            format allows. For FLAC, the SDK can move the last cut earlier to leave at least one second.
 
         pcm : typing.Optional[PcmFormat]
             For raw signed little-endian 16-bit bytes, give sample_rate (16000, 44100 or 48000 Hz)
@@ -839,7 +835,7 @@ class AsyncDecisionsClient:
         downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
             How a WAV file is mixed down before it is cut: "mix", the default, mixes it the way the API does, so the
             model hears the same audio; "first_channel" keeps only the first channel; and None cuts it as it is. MP3
-            files are cut as they are. `audio_helpers.iter_audio_chunks` describes each.
+            and FLAC files stay compressed. FLAC must be mono for "first_channel".
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration, applied to every chunk's request.

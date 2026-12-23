@@ -28,6 +28,11 @@ _CHUNKED = [
 ]
 
 
+def test_upload_reference_includes_flac() -> None:
+    reference = (pathlib.Path(__file__).parents[2] / "reference.md").read_text()
+    assert any("**file:**" in line and "FLAC" in line for line in reference.splitlines())
+
+
 @pytest.mark.parametrize("client", [SyncDecisionsClient, AsyncDecisionsClient])
 @pytest.mark.parametrize(
     "method, parameters", [("create", _CREATE), ("create_chunked", _CHUNKED), ("iter_create_chunked", _CHUNKED)]

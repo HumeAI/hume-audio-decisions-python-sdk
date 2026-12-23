@@ -7,6 +7,7 @@ import json
 import pathlib
 import random
 import struct
+import threading
 import typing
 
 import httpx
@@ -29,6 +30,7 @@ from hume_audio_decisions.audio_helpers import (
     _chunks,
     iter_audio_chunks,
 )
+from hume_audio_decisions.audio_helpers._flac import FlacAudio, _FrameBits
 from hume_audio_decisions.core import ApiError
 
 _ASSETS = pathlib.Path(__file__).parent / "assets"
@@ -222,6 +224,178 @@ def test_create_sends_an_mp3_file_as_it_is(create: _Create, name: str) -> None:
     audio = (_ASSETS / name).read_bytes()
 
     assert create(audio).get_payload(decode=True) == audio
+
+
+# FFmpeg sine=frequency=443:sample_rate=16000:duration=3, encoded with -frame_size 320 (20 ms, 150 frames).
+def test_create_sends_tagged_flac_unchanged(create: _Create) -> None:
+    audio = b"ID3\x04\0\0\0\0\0\0" + (_ASSETS / "tone_16k.flac").read_bytes()
+    part = create(("call.flac", io.BytesIO(audio), "audio/flac"), downmix_strategy="first_channel")
+    assert part.get_payload(decode=True) == audio
+
+
+def test_uploads_standalone_flac_chunks(create_chunked: _CreateChunked) -> None:
+    audio = b"ID3\x04\0\0\0\0\0\0" + (_ASSETS / "tone_16k.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    result = create_chunked(requests, file=("call.flac", audio, "audio/flac"), max_chunk_ms=2000)
+    assert [(c.start_ms, c.end_ms) for c in result.chunks] == [(0, 1500), (1500, 3000)]
+    assert len(requests) == 2
+    for request in requests:
+        part = _parts(request)["file"]
+        assert (part.get_filename(), part.get_content_type()) == ("call.flac", "audio/flac")
+        chunk = part.get_payload(decode=True)
+        assert isinstance(chunk, bytes) and chunk.startswith(b"fLaC")
+        assert int.from_bytes(chunk[21:26], "big") & 0xFFFFFFFFF == 24000
+        (again,) = iter_audio_chunks(chunk, max_chunk_ms=1500)
+        assert again.data == chunk
+
+
+def test_flac_rice_codes_cross_byte_boundaries() -> None:
+    # Start after three bits. The first code has 13 leading zeros, the second has none.
+    bits = _FrameBits(memoryview(bytes([0b11100000, 0, 0b10010000])), pos=3)
+    assert bits.skip_rice(count=2, rice=2) == 19
+    assert bits.pos == 22
+
+
+def test_flac_sync_inside_verbatim_samples(create: _Create) -> None:
+    # Two 16-sample frames. The first contains a zero-CRC prefix followed by FF F8.
+    audio = (_ASSETS / "embedded-sync.flac").read_bytes()
+    assert create(audio, downmix_strategy="first_channel").get_payload(decode=True) == audio
+    first, second = iter_audio_chunks(audio, max_chunk_ms=1)
+    assert [(c.start_ms, c.end_ms) for c in (first, second)] == [(0, 1), (1, 2)]
+    assert first.data[42:] == audio[42:84]
+
+
+def test_async_flac_chunks_are_built_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop_thread = threading.get_ident()
+    build = FlacAudio.chunk
+    built = []
+
+    def check_thread(audio: FlacAudio, first: int, last: int) -> bytes:
+        assert threading.get_ident() != loop_thread
+        built.append(first)
+        return build(audio, first, last)
+
+    monkeypatch.setattr(FlacAudio, "chunk", check_thread)
+    client = AsyncDecisionsClient(api_key="test", httpx_client=httpx.AsyncClient(transport=_transport([], _succeeded)))
+    audio = (_ASSETS / "tone_16k.flac").read_bytes()
+    asyncio.run(client.decisions.create_chunked(request=_REQUEST, file=audio, max_chunk_ms=1500))
+    assert built == [0, 75]
+
+
+@pytest.mark.parametrize("split", ["even", "fixed"])
+def test_flac_retry_starts_at_the_same_frame(create_chunked: _CreateChunked, split: str) -> None:
+    # At 44.1 kHz, samples 44128 and 44160 both round to 1001 ms. Only 44100 fits and resumes.
+    audio = (_ASSETS / "sub-ms.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    stopped = create_chunked(
+        requests,
+        lambda n: _failed(402, "payment_required") if n == 2 else _succeeded(n),
+        file=audio,
+        max_chunk_ms=1001,
+        split=split,
+    )
+    assert stopped.resume_ms == 1000
+    resumed = create_chunked(requests, file=audio, max_chunk_ms=1001, split=split, start_ms=stopped.resume_ms)
+    assert resumed.complete
+    assert _parts(requests[1])["file"].get_payload(decode=True) == _parts(requests[2])["file"].get_payload(decode=True)
+
+    # Starting one frame later leaves no resumable cut with a second of audio on each side.
+    requests.clear()
+    with pytest.raises(ValueError, match="one second"):
+        create_chunked(requests, file=audio, max_chunk_ms=1001, split=split, start_ms=1)
+    assert not requests
+
+
+def test_fixed_flac_upload_moves_only_the_last_cut(create_chunked: _CreateChunked) -> None:
+    audio = (_ASSETS / "short-final.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    result = create_chunked(requests, file=audio, max_chunk_ms=2560, split="fixed")
+    assert [(c.start_ms, c.end_ms) for c in result.chunks] == [(0, 2048), (2048, 3267)]
+    assert result.complete
+    assert [c.end_ms for c in iter_audio_chunks(audio, max_chunk_ms=2560, split="fixed")] == [2560, 3267]
+
+
+def test_flac_trailers_follow_the_last_complete_frame(create: _Create) -> None:
+    audio = (_ASSETS / "short-final.flac").read_bytes()
+    tag = b"TAG" + bytes(125)
+    expected = list(iter_audio_chunks(audio, max_chunk_ms=2000))
+    for tail in (tag, bytes(128)):
+        assert list(iter_audio_chunks(audio + tail, max_chunk_ms=2000)) == expected
+        assert create(audio + tail, downmix_strategy="first_channel").get_payload(decode=True) == audio + tail
+    for damaged in (audio[:-1] + tag, audio + tag[:-1], audio + b"junk"):
+        with pytest.raises(ValueError, match="FLAC"):
+            iter_audio_chunks(damaged, max_chunk_ms=2000)
+
+
+def test_first_channel_checks_flac_frames_even_if_header_claims_mono(create: _Create) -> None:
+    audio = bytearray((_ASSETS / "stereo_44100.flac").read_bytes())
+    audio[20] &= 0xF1
+    with pytest.raises(ValueError, match="FLAC frame header"):
+        create(bytes(audio), downmix_strategy="first_channel")
+
+
+def test_flac_uploads_rebalance_short_chunks_before_sending(create_chunked: _CreateChunked) -> None:
+    # 12 blocks of 4096 samples and a short final block of 3120, at 16 kHz.
+    audio = (_ASSETS / "short-final.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    result = create_chunked(requests, file=audio, max_chunk_ms=1280)
+    assert [(c.start_ms, c.end_ms) for c in result.chunks] == [(0, 1024), (1024, 2048), (2048, 3267)]
+    assert len(requests) == 3
+
+
+def test_flac_uploads_reject_short_chunks_before_sending(create_chunked: _CreateChunked) -> None:
+    audio = (_ASSETS / "short-final.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    for split, limit in [("fixed", 1280), ("even", 1100)]:
+        with pytest.raises(ValueError, match="one second"):
+            create_chunked(requests, file=audio, max_chunk_ms=limit, split=split)
+    assert not requests
+    chunks = iter_audio_chunks(audio, max_chunk_ms=1280, split="fixed")
+    assert [c.end_ms - c.start_ms for c in chunks] == [1280, 1280, 707]
+
+
+@pytest.mark.parametrize("minimum,maximum", [(0, 320), (321, 320), (16, 16), (321, 321), (16, 320)])
+def test_rejects_invalid_flac_block_sizes(minimum: int, maximum: int, create_chunked: _CreateChunked) -> None:
+    audio = (_ASSETS / "tone_16k.flac").read_bytes()
+    damaged = audio[:8] + struct.pack(">HH", minimum, maximum) + audio[12:]
+    requests: typing.List[httpx.Request] = []
+    with pytest.raises(ValueError, match="block size"):
+        create_chunked(requests, file=damaged, max_chunk_ms=1500)
+    assert not requests
+
+
+def test_flac_range_and_byte_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    audio = (_ASSETS / "tone_16k.flac").read_bytes()
+    chunks = iter_audio_chunks(audio, start_ms=504, end_ms=2766, max_chunk_ms=1260, split="fixed")
+    assert [(c.start_ms, c.end_ms) for c in chunks] == [(500, 1760), (1760, 2760)]
+    with pytest.raises(ValueError, match="shorter than a FLAC frame"):
+        iter_audio_chunks(audio, max_chunk_ms=19)
+    limit = len(audio) * 2 // 3
+    monkeypatch.setattr(_chunks, "MAX_CHUNK_BYTES", limit)
+    limited = list(iter_audio_chunks(audio, max_chunk_ms=3000))
+    assert len(limited) == 2 and all(len(c.data) <= limit for c in limited)
+    with pytest.raises(ValueError, match="size limit"):
+        iter_audio_chunks(audio, max_chunk_ms=3000, split="fixed")
+
+
+def test_stereo_flac_requires_mix_or_passthrough(create: _Create) -> None:
+    audio = (_ASSETS / "stereo_44100.flac").read_bytes()
+    assert create(audio).get_payload(decode=True) == audio
+    with pytest.raises(ValueError, match="mono FLAC"):
+        create(audio, downmix_strategy="first_channel")
+    with pytest.raises(ValueError, match="mono FLAC"):
+        iter_audio_chunks(audio, max_chunk_ms=2000, downmix_strategy="first_channel")
+
+
+def test_rejects_damaged_flac_before_upload(create_chunked: _CreateChunked) -> None:
+    audio = (_ASSETS / "tone_16k.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    # Change only STREAMINFO to 8 kHz. Frame headers and their checksums still specify 16 kHz.
+    wrong_rate = audio[:18] + b"\x01\xf4" + audio[20:]
+    for damaged in (audio[:20], audio[:-1], audio[:25] + b"\x01" + audio[26:], wrong_rate):
+        with pytest.raises(ValueError, match="FLAC"):
+            create_chunked(requests, file=damaged, max_chunk_ms=1000)
+    assert not requests
 
 
 def test_create_sends_a_file_object_it_could_not_mix_down_as_it_is_even_when_it_cannot_be_read_again(

@@ -7,6 +7,7 @@ import typing
 from ..core.file import File
 from ._downmix import DownmixStrategy, check_downmix_strategy, downmix_wav
 from ._files import PcmFormat, pcm_upload, prepare_pcm, read_file, with_content
+from ._flac import HEADER_BYTES, FlacAudio, flac_offset, parse_flac
 from ._integers import ceil_div, check_integer, round_div
 from ._mp3 import Mp3Audio, is_mp3, mp3_chunk, parse_mp3
 from ._wav import WavAudio, is_wav, parse_wav, wav_chunk
@@ -83,10 +84,8 @@ def iter_audio_chunks(
     - "even", the default, cuts the fewest chunks that fit, of equal length, so that the last chunk
       is not a short remainder: 10 minutes and 1 second at a `max_chunk_ms` of 300000 is cut into 3
       chunks of about 200 seconds.
-    - "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains: the
-      same recording is cut into 2 chunks of 5 minutes and 1 of 1 second. The last chunk is billed
-      for its context and questions like any other, however short it is. Use it when chunks must be
-      the same length across recordings.
+    - "fixed" fills each chunk up to `max_chunk_ms` where the format allows. For a WAV file,
+      the same example gives two 5-minute chunks and one 1-second chunk.
 
     No chunk is empty. Cuts fall where the format allows, as Notes describes, so `start_ms` and
     `end_ms` on each chunk give where it actually starts and ends.
@@ -94,8 +93,7 @@ def iter_audio_chunks(
     The model hears audio at 16 kHz in one channel: the API resamples and mixes down every file
     before the model hears it. A WAV file is mixed down the same way before it is cut, by default,
     so that the chunks are smaller to upload while the model hears the same audio.
-    `downmix_strategy` describes how. MP3 files are cut as they are, because they are already
-    compressed.
+    `downmix_strategy` describes how. MP3 and FLAC files stay compressed.
 
     The whole recording is read into memory, mixed down and checked before this function returns,
     so that a file that cannot be split is rejected before any chunk is produced. Each chunk's
@@ -105,17 +103,17 @@ def iter_audio_chunks(
     Parameters
     ----------
     file : core.File
-        The recording, an MP3 or WAV file, in any form `create` accepts. MP3 files of MPEG-1, 2 and
+        The recording, an MP3, WAV, or FLAC file, in any form `create` accepts. MP3 files of MPEG-1, 2 and
         2.5 layer III are supported, except free format. WAV files of integer PCM (8, 16, 24 or
         32-bit) and floating point (32 or 64-bit) are supported, with either the basic or the
         extensible WAV header. A file object is read in full from its start and left open. A `str`
         is the file's contents, not a path.
 
     max_chunk_ms : int
-        The longest a chunk can be, in milliseconds, from 1 to 300000. A WAV chunk must also be at
+        The longest a chunk can be, in milliseconds, from 1 to 300000. A WAV or FLAC chunk must also be at
         most 24,000,000 bytes, which leaves room for the rest of its request within the API's limit
         of 25,000,000 bytes. 5 minutes of WAV fits only at just under 80,000 bytes per second, and
-        always fits for mono or stereo under "mix". With "even", a WAV file that does not fit is cut
+        always fits for mono or stereo under "mix". With "even", a WAV or FLAC file that does not fit is cut
         into shorter chunks that do. With "fixed", it raises, and 16-bit stereo that is not mixed
         down needs a `max_chunk_ms` of at most 136054 at 44.1 kHz and 124999 at 48 kHz.
 
@@ -127,8 +125,8 @@ def iter_audio_chunks(
         Defaults to the end of the recording.
 
     split : typing.Literal["even", "fixed"]
-        "even" for the fewest chunks of equal length, or "fixed" for chunks of `max_chunk_ms` with a
-        shorter last chunk. Defaults to "even".
+        "even" (default) balances chunk lengths. "fixed" fills each chunk up to `max_chunk_ms`
+        where the format allows.
 
     downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
         How a WAV file is mixed down before it is cut. Audio above 16 kHz is resampled to 16 kHz with
@@ -158,12 +156,11 @@ def iter_audio_chunks(
     ------
     ValueError
         split is not "even" or "fixed", downmix_strategy is not "mix", "first_channel" or None,
-        max_chunk_ms is out of range, too long with "fixed" for a WAV chunk to fit the API's size
-        limit, or too short for an MP3 chunk to hold a new frame and the frames it needs, start_ms
-        and end_ms do not select audio within the recording, or the recording is empty or not a file
-        this helper supports, such as a compressed WAV or RF64 file. Any damage to an MP3 file is
-        found before this call returns, so no chunk is produced from a file that cannot be read to
-        the end.
+        or start_ms and end_ms do not select audio within the recording. Also raised when
+        max_chunk_ms is out of range, too long with "fixed" for a WAV or FLAC chunk to fit the
+        size limit, too short for a FLAC frame, or too short for an MP3 frame and the frames it
+        needs. The recording must be nonempty and in a supported format. With "first_channel",
+        FLAC must be mono.
 
     TypeError
         max_chunk_ms, start_ms or end_ms is not an integer, or is a bool.
@@ -177,6 +174,11 @@ def iter_audio_chunks(
       sample before `start_ms` plus a whole multiple of `max_chunk_ms`, so the cuts stay on that
       grid. Each chunk is a new WAV file in the sample format of the mixed-down audio, holding only
       its audio; other chunks in the file, such as metadata, are left out.
+    - Native FLAC is cut at frame boundaries, with no overlap or re-encoding.
+      Each chunk has its own stream header and omits file tags. "first_channel" requires mono FLAC.
+      Standalone FLAC chunks can be shorter than one second. For uploads, `create_chunked`
+      and `iter_create_chunked` can choose different cuts to enforce the one-second minimum
+      and ensure retries resume at the same frame.
     - An MP3 file is cut between frames, which last 24 to 72 ms depending on the sample rate, so
       chunks can differ in length by a frame, and a "fixed" chunk can be up to one frame shorter
       than `max_chunk_ms`. `start_ms` and `end_ms` move to the nearest frame boundary. A frame can
@@ -220,6 +222,7 @@ def plan_audio_chunks(
     split: ChunkSplit,
     downmix_strategy: typing.Optional[DownmixStrategy],
     pcm: typing.Optional[PcmFormat] = None,
+    for_upload: bool = False,
 ) -> typing.Iterator[PlannedChunk]:
     """Checks and plans the chunks `iter_audio_chunks` gives, without copying any chunk's data."""
     if split not in typing.get_args(ChunkSplit):
@@ -242,9 +245,13 @@ def plan_audio_chunks(
     if is_wav(data):
         data, wav = downmix_wav(data, parse_wav(data), downmix_strategy)
         return _wav_chunks(data, wav, max_chunk_ms, start, end_ms, split)
+    offset = flac_offset(data)
+    if offset is not None:
+        flac = parse_flac(data, offset, first_channel=downmix_strategy == "first_channel")
+        return _flac_chunks(flac, max_chunk_ms, start, end_ms, split, for_upload=for_upload)
     if is_mp3(data):
         return _mp3_chunks(data, parse_mp3(data), max_chunk_ms, start, end_ms, split)
-    message = "Unsupported audio format. Only MP3 and WAV files can be split into chunks."
+    message = "Unsupported audio format. Only MP3, WAV and FLAC files can be split into chunks."
     if given_as_str:
         message += (
             " The file was given as a str, which is read as the file's contents rather than a path."
@@ -314,6 +321,114 @@ def _check_wav_size(wav: WavAudio, max_chunk_ms: int, range_samples: int) -> Non
         f' each chunk fits within the API limit of {MAX_REQUEST_BYTES:,} bytes. split="even" cuts shorter chunks'
         ' that fit instead, and mono or stereo audio mixed down with downmix_strategy="mix" fits 5-minute chunks.'
     )
+
+
+def _flac_chunks(
+    audio: FlacAudio,
+    max_chunk_ms: int,
+    start_ms: int,
+    end_ms: typing.Optional[int],
+    split: ChunkSplit,
+    *,
+    for_upload: bool,
+) -> typing.Iterator[PlannedChunk]:
+    samples = audio.samples
+
+    def ms_at(i: int) -> int:
+        return _to_ms(samples[i], audio.sample_rate)
+
+    def nearest(ms: int, start: int = 0) -> int:
+        target = ms * audio.sample_rate
+        i = start
+        while i + 1 < len(samples) and abs(samples[i + 1] * 1000 - target) < abs(samples[i] * 1000 - target):
+            i += 1
+        return i
+
+    duration = ms_at(-1)
+    _check_range(duration, start_ms, end_ms)
+    first = 0 if start_ms == 0 else nearest(start_ms)
+    last = len(samples) - 1 if end_ms is None or end_ms >= duration else nearest(end_ms)
+    if first >= last:
+        raise ValueError("The selected range must contain at least one FLAC frame.")
+
+    longest = _to_sample(max_chunk_ms, audio.sample_rate)
+
+    def fits(start: int, end: int) -> bool:
+        return audio.offsets[end] - audio.offsets[start] + HEADER_BYTES <= MAX_CHUNK_BYTES
+
+    def can_cut(i: int) -> bool:
+        # A retry must select the same frame from its rounded millisecond timestamp.
+        return not for_upload or i == last or nearest(ms_at(i), i - 1) == i
+
+    cuts = [first]
+    previous_end = first
+    for end in range(first + 1, last + 1):
+        if not can_cut(end):
+            continue
+        if samples[end] - samples[previous_end] > longest:
+            raise ValueError("max_chunk_ms is shorter than a FLAC frame or the gap between resumable cuts.")
+        if not fits(previous_end, end):
+            raise ValueError("FLAC frames between cuts exceed the upload size limit.")
+        if samples[end] - samples[cuts[-1]] > longest:
+            cuts.append(previous_end)
+        elif not fits(cuts[-1], end):
+            if split == "fixed":
+                raise ValueError("FLAC chunk exceeds the upload size limit. Reduce max_chunk_ms.")
+            cuts.append(previous_end)
+        previous_end = end
+    cuts.append(last)
+
+    # Full chunks give the minimum count. Move cuts left toward equal durations
+    # only while the chunk to their right still fits both limits.
+    if split == "even":
+        for i in range(len(cuts) - 2, 0, -1):
+            right = cuts[i + 1]
+            target = samples[right] - round_div(samples[right] - samples[first], i + 1)
+            for prev in range(cuts[i] - 1, cuts[i - 1], -1):
+                if not can_cut(prev):
+                    continue
+                if (
+                    abs(samples[prev] - target) >= abs(samples[cuts[i]] - target)
+                    or samples[right] - samples[prev] > longest
+                    or not fits(prev, right)
+                ):
+                    break
+                cuts[i] = prev
+    # Keep earlier fixed cuts intact. Give a short tail just enough whole frames to upload.
+    if for_upload and split == "fixed" and len(cuts) > 2 and samples[last] - samples[cuts[-2]] < audio.sample_rate:
+        for cut in range(cuts[-2] - 1, cuts[-3], -1):
+            if samples[last] - samples[cut] >= audio.sample_rate and can_cut(cut):
+                if samples[last] - samples[cut] <= longest and fits(cut, last):
+                    cuts[-2] = cut
+                break
+    # Standalone clips can be shorter than the API's one-second minimum.
+    if for_upload and any(samples[b] - samples[a] < audio.sample_rate for a, b in zip(cuts, cuts[1:])):
+        if split == "fixed":
+            raise ValueError('A fixed FLAC chunk is under one second. Try split="even" or adjust max_chunk_ms.')
+
+        # Frame rounding left a short chunk. For each end, remember the earliest reachable
+        # start that fits both caps. A later start can only make the chunk shorter.
+        previous = [-1] * (last + 1)
+        previous[first] = first
+        start = first
+        for end in range(first + 1, last + 1):
+            if not can_cut(end):
+                continue
+            while start < end and (
+                previous[start] < 0 or samples[end] - samples[start] > longest or not fits(start, end)
+            ):
+                start += 1
+            if samples[end] - samples[start] >= audio.sample_rate:
+                previous[end] = start
+        if previous[last] < 0:
+            raise ValueError(
+                "FLAC uploads need at least one second per chunk. Increase max_chunk_ms or extend the range."
+            )
+        cuts = [last]
+        while cuts[-1] != first:
+            cuts.append(previous[cuts[-1]])
+        cuts.reverse()
+    return _plan(zip(cuts, cuts[1:]), ms_at, audio.chunk)
 
 
 def _mp3_chunks(
@@ -434,7 +549,7 @@ def _plan(
     build: typing.Callable[[int, int], bytes],
     pcm: typing.Optional[WavAudio] = None,
 ) -> typing.Iterator[PlannedChunk]:
-    # Cuts are in samples for WAV and frames for MP3.
+    # Cuts are in samples for WAV and frames for MP3 and FLAC.
     for index, (start, end) in enumerate(cuts):
         yield PlannedChunk(index, to_ms(start), to_ms(end), functools.partial(build, start, end), pcm)
 

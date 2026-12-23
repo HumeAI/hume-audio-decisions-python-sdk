@@ -5,6 +5,7 @@ import typing
 
 from ..core.file import File, FileContent
 from ._downmix import DownmixStrategy, check_downmix_strategy, downmix_wav
+from ._flac import flac_offset, parse_flac
 from ._integers import check_integer
 from ._wav import WavAudio, is_wav, parse_wav, samples_wav, wav_chunk
 
@@ -78,6 +79,11 @@ def downmix_file(
     if downmix_strategy is None:
         return file
     data, _ = read_file(file)
+    if downmix_strategy == "first_channel":
+        offset = flac_offset(data)
+        if offset is not None:
+            # A mono STREAMINFO header alone cannot guarantee every frame is mono.
+            parse_flac(data, offset, first_channel=True)
     if is_wav(data):
         try:
             wav = parse_wav(data)
