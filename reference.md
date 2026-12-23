@@ -103,7 +103,7 @@ client.decisions.create(
 <dl>
 <dd>
 
-**file:** `core.File` — The audio file, MP3 or WAV, in a part named `file`.
+**file:** `core.File` — The audio file, MP3, WAV, or FLAC, in a part named `file`.
     
 </dd>
 </dl>

@@ -37,7 +37,7 @@ Keep API keys on a server. To use the API from a web page, relay through your se
 
 ## Preparing audio
 
-Each request takes one MP3, WAV, or raw PCM recording from 1 second to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
+Each request takes one MP3, WAV, FLAC, or raw PCM recording from 1 second to 5 minutes long. Send one request per recording, and split a longer recording as described in [Long recordings](#long-recordings).
 
 The model hears audio at 16 kHz in one channel: the API resamples every file and mixes its channels into one before the model processes it. To make uploads smaller, the SDK does the same to a WAV file before sending it, in `create` and in the chunked methods. Resampled audio is written as 32-bit floating point, the format the API converts every file to, so loud audio is not clipped. `downmix_strategy` sets how:
 
@@ -46,6 +46,8 @@ The model hears audio at 16 kHz in one channel: the API resamples every file and
 3. `None` sends the file as it is.
 
 MP3 files and WAV files the SDK cannot read, such as compressed WAV, are always sent as they are, and so is every file sent with `with_raw_response.create`.
+
+Send native FLAC files directly without `pcm`. The SDK keeps the audio compressed. With `"first_channel"`, it accepts only mono FLAC because it cannot extract a channel from compressed audio.
 
 ### Raw PCM
 
@@ -102,7 +104,7 @@ for question_id, answer in response.answers.items():
         print(f"{question_id}: mean level {answer.score:.2f}, most often {answer.legend[most_likely]!r}")
 ```
 
-The tuple sets the file part's filename and content type; for an MP3 file, pass `audio/mpeg`. Each answer comes back under the ID you gave its question, with the `run_id` of the model run that produced the answers. A probability estimates the share of human raters who would give that answer, so a `noul` near 0.5 means raters would split, not that the model is unsure. `score` is the mean level, counted from 0, and `legend` maps each level index to the text you gave it. The [Python quickstart](https://dev.hume.ai/audio-decisions/docs/quickstart/python) walks through the request and the response.
+The tuple sets the file part's filename and content type. Use `audio/mpeg` for MP3 and `audio/flac` for FLAC. Each answer comes back under the ID you gave its question, with the `run_id` of the model run that produced the answers. A probability estimates the share of human raters who would give that answer, so a `noul` near 0.5 means raters would split, not that the model is unsure. `score` is the mean level, counted from 0, and `legend` maps each level index to the text you gave it. The [Python quickstart](https://dev.hume.ai/audio-decisions/docs/quickstart/python) walks through the request and the response.
 
 ## Questions
 
@@ -279,8 +281,9 @@ To ask how much of the call something describes, count the chunks whose `noul` p
 
 1. A WAV file is cut between samples, after it is mixed down.
 2. An MP3 file is cut between frames, without being decoded, so chunks can differ in length by a frame or more; a frame lasts 24 to 72 ms. A frame can depend on the frames before it, so every chunk after the first starts with frames repeated from the end of the chunk before, usually a fraction of a second and up to about 2 seconds at the lowest bitrates. They count toward `max_chunk_ms` and are included in the chunk's `start_ms`, so a span near a cut can appear in both chunks. Most MP3 files also start with a few tens of milliseconds of silence that the encoder added and players skip. Times are measured from where a player starts the file, so the first chunk's `start_ms` can be below 0.
+3. A FLAC file is cut at the nearest frame boundaries to the requested start and end. Each chunk is an independent FLAC file with no repeated frames or file tags. The default split uses shorter chunks when needed to stay within 24 MB. A fixed split that exceeds this limit fails before the first upload.
 
-In both formats, an event that crosses a cut, such as the agent talking over the caller for a second or two around it, is heard in part by each chunk. A `span` question can return it as two shorter spans, as one that ends or starts at the cut, or not at all, and a `noul` answer about it can come out lower in both chunks than for audio that holds the whole event. The frames an MP3 chunk repeats are there so it can be decoded, and cannot be relied on to cover an event at a cut.
+In any format, an event that crosses a cut, such as the agent talking over the caller for a second or two around it, is heard in part by each chunk. A `span` question can return it as two shorter spans, as one that ends or starts at the cut, or not at all, and a `noul` answer about it can come out lower in both chunks than for audio that holds the whole event. The frames an MP3 chunk repeats are there so it can be decoded, and cannot be relied on to cover an event at a cut.
 
 ### Failures and resuming
 

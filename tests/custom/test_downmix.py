@@ -215,6 +215,15 @@ def test_audio_reaches_the_model_as_it_does_through_the_apis_ffmpeg_conversion(
     assert np.abs(heard[: len(expected)] - expected).max() <= 5 * steps
 
 
+@pytest.mark.parametrize("name", ["tone_16k.flac", "stereo_44100.flac"])
+def test_flac_chunks_decode_to_the_original_samples(ffmpeg: str, name: str) -> None:
+    audio = (_ASSETS / name).read_bytes()
+    chunks = list(iter_audio_chunks(audio, max_chunk_ms=1600))
+    assert len(chunks) == 2
+    decoded = np.concatenate([_ffmpeg(ffmpeg, chunk.data) for chunk in chunks])
+    np.testing.assert_array_equal(decoded, _ffmpeg(ffmpeg, audio))
+
+
 def _ffmpeg(ffmpeg: str, file: bytes, *options: str) -> Samples:
     # ffmpeg's x86 code reads one more filter tap than its C code when it interpolates between filter
     # phases, so its output at such rates depends on the CPU. Clearing the CPU flags runs the C code.
