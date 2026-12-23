@@ -43,12 +43,12 @@ class RawDecisionsClient:
         self,
         *,
         request: DecisionsRequest,
-        file: typing.Optional[core.File] = OMIT,
+        file: core.File,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DecisionsResponse]:
         """
-        Asks questions about one or more audio files and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
-        
+        Asks questions about one audio file and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
+
         All the questions in a request are answered together, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To ask the same questions about many files, send one request per file.
         
         ## Audio
@@ -79,13 +79,13 @@ class RawDecisionsClient:
         Parameters
         ----------
         request : DecisionsRequest
-        
-        file : typing.Optional[core.File]
+
+        file : core.File
             See core.File for more documentation
-        
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
-        
+
         Returns
         -------
         HttpResponse[DecisionsResponse]
@@ -97,11 +97,7 @@ class RawDecisionsClient:
             data={},
             files={
                 "request": (None, json.dumps(jsonable_encoder(request)), "application/json"),
-                **(
-                    {"file": core.with_content_type(file=file, default_content_type="audio/*")}
-                    if file is not None
-                    else {}
-                ),
+                "file": core.with_content_type(file=file, default_content_type="audio/*"),
             },
             request_options=request_options,
             omit=OMIT,
@@ -393,12 +389,12 @@ class AsyncRawDecisionsClient:
         self,
         *,
         request: DecisionsRequest,
-        file: typing.Optional[core.File] = OMIT,
+        file: core.File,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DecisionsResponse]:
         """
-        Asks questions about one or more audio files and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
-        
+        Asks questions about one audio file and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
+
         All the questions in a request are answered together, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To ask the same questions about many files, send one request per file.
         
         ## Audio
@@ -429,13 +425,13 @@ class AsyncRawDecisionsClient:
         Parameters
         ----------
         request : DecisionsRequest
-        
-        file : typing.Optional[core.File]
+
+        file : core.File
             See core.File for more documentation
-        
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
-        
+
         Returns
         -------
         AsyncHttpResponse[DecisionsResponse]
@@ -447,11 +443,7 @@ class AsyncRawDecisionsClient:
             data={},
             files={
                 "request": (None, json.dumps(jsonable_encoder(request)), "application/json"),
-                **(
-                    {"file": core.with_content_type(file=file, default_content_type="audio/*")}
-                    if file is not None
-                    else {}
-                ),
+                "file": core.with_content_type(file=file, default_content_type="audio/*"),
             },
             request_options=request_options,
             omit=OMIT,

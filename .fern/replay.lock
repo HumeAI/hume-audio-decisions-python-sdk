@@ -114,14 +114,20 @@ generations:
     cli_version: unknown
     generator_versions:
       fernapi/fern-python-sdk: 5.41.9
-current_generation: 8962de11dd93bdd39bf8927541a7e8e4967ce617
+  - commit_sha: 2521d349d2215166d318731e913b0b255929a0b9
+    tree_hash: 8b3bbd552ea42d929e8047c06f57efaea8aeade1
+    timestamp: 2026-12-23T19:22:39.959Z
+    cli_version: unknown
+    generator_versions:
+      fernapi/fern-python-sdk: 5.41.9
+current_generation: 2521d349d2215166d318731e913b0b255929a0b9
 patches:
   - id: patch-9fe250e5
     content_hash: sha256:9fe250e533ff565ebb22d1a510491e59cde1c2e0be03aa5b1f5d6dc46584780f
     original_commit: 389d2f823d531a5be9607f0a32a6e280d1173213
     original_message: Point the PyPI environment back at hume-audio-decisions, which a stale replay patch reverted to hume-decisions
     original_author: zach <zachary.greathouse@hume.ai>
-    base_generation: 8962de11dd93bdd39bf8927541a7e8e4967ce617
+    base_generation: 2521d349d2215166d318731e913b0b255929a0b9
     files:
       - .github/workflows/ci.yml
     patch_content: |
@@ -275,17 +281,18 @@ patches:
                 uses: pypa/gh-action-pypi-publish@release/v1
                 with:
                   repository-url: https://upload.pypi.org/legacy/
+    user_owned: true
   - id: patch-f9685d5f
     content_hash: sha256:f9685d5f2956ee920f4c580577667ca24c079c0544d3bc4e2e545ffe4b102423
     original_commit: ee0246f8c8a8820d12522750b41d7438080a0d9f
     original_message: Add a numpy-based converter that resamples WAV above 16 kHz to 16 kHz and mixes stereo down the way the API's ffmpeg conversion does, so audio can be sent smaller without changing what the model hears
     original_author: zach <zachary.greathouse@hume.ai>
-    base_generation: 8962de11dd93bdd39bf8927541a7e8e4967ce617
+    base_generation: 2521d349d2215166d318731e913b0b255929a0b9
     files:
       - poetry.lock
     patch_content: |
       diff --git a/poetry.lock b/poetry.lock
-      index eb73989..c485650 100644
+      index bd51fd2..4cc37da 100644
       --- a/poetry.lock
       +++ b/poetry.lock
       @@ -1,4 +1,4 @@
@@ -1872,14 +1879,14 @@ patches:
 
         [[package]]
         name = "types-python-dateutil"
-        version = "2.9.0.20261218"
+        version = "2.9.0.20261223"
         description = "Typing stubs for python-dateutil"
         optional = false
         python-versions = ">=3.10"
         groups = ["dev"]
         files = [
-            {file = "types_python_dateutil-2.9.0.20261218-py3-none-any.whl", hash = "sha256:0f2e3c95d47b7dec3071c0426ab80db2a4f9ddda1e4ce84169a01782bff497ec"},
-            {file = "types_python_dateutil-2.9.0.20261218.tar.gz", hash = "sha256:3fb5733ef1a632cbd01c478d7e73c545acc5e4734a877525c7c7f6178e28c6e9"},
+            {file = "types_python_dateutil-2.9.0.20261223-py3-none-any.whl", hash = "sha256:69d4c9846c9deed050d3f561c618d91fd9c1431854870985ba60d48a677bf468"},
+            {file = "types_python_dateutil-2.9.0.20261223.tar.gz", hash = "sha256:3342316c003a8380f8eef165ac0b73433b527e25d75ff4762e56d1f31c33accf"},
         ]
 
         [[package]]
@@ -2088,17 +2095,18 @@ patches:
         lock-version = "2.1"
         python-versions = "^3.10"
         content-hash = "11f7ac01c981518d6ad586545714fc580711e7d33b4ce98ae820fc208311fc70"
+    user_owned: true
   - id: patch-22b62fef
     content_hash: sha256:22b62fef8c0f517864183439f835e6353bd6e62d26d5a7e865c96f1d3f6f8d9d
     original_commit: ee0246f8c8a8820d12522750b41d7438080a0d9f
     original_message: Add a numpy-based converter that resamples WAV above 16 kHz to 16 kHz and mixes stereo down the way the API's ffmpeg conversion does, so audio can be sent smaller without changing what the model hears
     original_author: zach <zachary.greathouse@hume.ai>
-    base_generation: 8962de11dd93bdd39bf8927541a7e8e4967ce617
+    base_generation: 2521d349d2215166d318731e913b0b255929a0b9
     files:
       - pyproject.toml
     patch_content: |
       diff --git a/pyproject.toml b/pyproject.toml
-      index 45b4482..46aa14c 100644
+      index a6fa7db..1517057 100644
       --- a/pyproject.toml
       +++ b/pyproject.toml
       @@ -44,6 +44,7 @@ python = "^3.10"
@@ -2119,7 +2127,7 @@ patches:
 
         [tool.poetry]
         name = "hume-audio-decisions"
-        version = "0.2.2"
+        version = "0.2.4"
         description = "A Python SDK for the Audio Decisions API"
         readme = "README.md"
         authors = []
@@ -2213,6 +2221,7 @@ patches:
 
         [tool.poetry.extras]
         aiohttp=["aiohttp", "httpx-aiohttp"]
+    user_owned: true
   - id: patch-c7ed0ba7
     content_hash: sha256:c7ed0ba7d8af5a27272434980dd9bd4461ed17f9312482c3f1ba7f479d29fc61
     original_commit: b148b986714d8e2d4e6dc9350a3df5a7296b8405
@@ -2706,12 +2715,13 @@ patches:
         </dl>
         </details>
 
+    status: unresolved
   - id: patch-099b7a5f
     content_hash: sha256:099b7a5f1d295a03a89dec1c80759a8eb77e2008af4c9614cf6d2dc1cbc3a72c
     original_commit: ee0246f8c8a8820d12522750b41d7438080a0d9f
     original_message: Add a numpy-based converter that resamples WAV above 16 kHz to 16 kHz and mixes stereo down the way the API's ffmpeg conversion does, so audio can be sent smaller without changing what the model hears
     original_author: zach <zachary.greathouse@hume.ai>
-    base_generation: 8962de11dd93bdd39bf8927541a7e8e4967ce617
+    base_generation: 2521d349d2215166d318731e913b0b255929a0b9
     files:
       - requirements.txt
     patch_content: |
@@ -2732,6 +2742,7 @@ patches:
         pydantic>= 1.9.2
         pydantic-core>=2.18.2,<3.0.0
         typing_extensions>= 4.0.0
+    user_owned: true
   - id: patch-62960aa6
     content_hash: sha256:62960aa62e5f2d5f6c68be74ab7d81db86af5a0cce243a120be1178dbb7bb82d
     original_commit: b148b986714d8e2d4e6dc9350a3df5a7296b8405
@@ -3548,6 +3559,7 @@ patches:
                         status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
                     )
                 raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+    status: unresolved
 dismissals:
   - patch_id: patch-99fd44c5
     original_commit: 99fd44c50397a33c8b17f61379e5ee56d8154288
