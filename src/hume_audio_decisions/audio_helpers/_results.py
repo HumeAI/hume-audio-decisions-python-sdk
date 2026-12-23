@@ -178,7 +178,8 @@ async def iter_send_chunks_async(
         error: typing.Optional[Exception] = None
         if not rule.stopped:
             try:
-                response = await create(chunk.upload(file))
+                # Building a FLAC chunk recomputes checksums over its entire payload.
+                response = await create(await asyncio.to_thread(chunk.upload, file))
             except (ApiError, httpx.HTTPError) as raised:
                 error = raised
         result = ChunkResult(chunk.index, chunk.start_ms, chunk.end_ms, response=response, error=error)

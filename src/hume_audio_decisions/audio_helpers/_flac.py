@@ -102,13 +102,97 @@ def _block_size(code: int, extra: memoryview) -> int:
     return 256 << (code - 8)
 
 
+# Sync bytes and even a valid CRC can occur inside samples. Walk the subframes
+# (RFC 9639 section 9.2) without decoding the audio to locate the real footer.
+@dataclasses.dataclass
+class _FrameBits:
+    data: memoryview
+    pos: int
+
+    def read(self, width: int) -> int:
+        value = 0
+        for _ in range(width):
+            value = (value << 1) | ((self.data[self.pos // 8] >> (7 - self.pos % 8)) & 1)
+            self.pos += 1
+        return value
+
+    def unary(self) -> int:
+        """Consume a run of zeros and the terminating one, returning its length in bits."""
+        start = self.pos
+        index, shift = divmod(start, 8)
+        byte = self.data[index] & (255 >> shift)
+        while not byte:
+            index += 1
+            byte = self.data[index]
+        self.pos = index * 8 + (8 - byte.bit_length()) + 1
+        return self.pos - start
+
+    def skip_subframe(self, size: int, depth: int) -> None:
+        header = self.read(8)
+        kind = header >> 1
+        if header & 1:
+            depth -= self.unary()  # Wasted low bits.
+        if depth <= 0:
+            raise ValueError("Invalid FLAC subframe depth.")
+        if kind in (0, 1):  # Constant or verbatim.
+            self.pos += depth if kind == 0 else size * depth
+            return
+        if 8 <= kind <= 12:
+            order = kind - 8  # Fixed predictor.
+        elif 32 <= kind <= 63:
+            order = kind - 31  # Linear predictor.
+        else:
+            raise ValueError("Invalid FLAC subframe type.")
+        self.pos += order * depth
+        if kind >= 32:
+            precision = self.read(4) + 1
+            if precision == 16 or self.read(5) >= 16:
+                raise ValueError("Invalid FLAC predictor.")
+            self.pos += order * precision
+
+        # The first partition omits the predictor's warm-up samples.
+        width = 4 + self.read(2)
+        partitions = 1 << self.read(4)
+        length, remainder = divmod(size, partitions)
+        if width > 5 or remainder or length <= order:
+            raise ValueError("Invalid FLAC residual coding.")
+        for i in range(partitions):
+            count = length - order if i == 0 else length
+            rice = self.read(width)
+            if rice == (1 << width) - 1:  # Uncompressed residuals
+                bits = self.read(5)
+                self.pos += count * bits
+            else:
+                for _ in range(count):
+                    self.unary()
+                    self.pos += rice
+
+
+def _frame_end(data: memoryview, start: int, size: int, depth: int, assignment: int) -> int:
+    bits = _FrameBits(data, start * 8)
+    channels = assignment + 1 if assignment < 8 else 2
+    # The difference channel in stereo needs one extra bit.
+    side = {8: 1, 9: 0, 10: 1}.get(assignment)
+    try:
+        for channel in range(channels):
+            bits.skip_subframe(size, depth + (channel == side))
+        if bits.read(-bits.pos % 8):
+            raise ValueError("Invalid FLAC padding.")
+    except IndexError as exc:
+        raise ValueError("Truncated FLAC subframe.") from exc
+    return bits.pos // 8 + 2  # Include the CRC-16.
+
+
 def parse_flac(source: memoryview, offset: int, *, first_channel: bool) -> FlacAudio:
     data = source[offset:]
     if len(data) < HEADER_BYTES or int.from_bytes(data[4:8], "big") & 0x7FFFFFFF != 34:
         raise ValueError("Invalid FLAC STREAMINFO block.")
     rate = int.from_bytes(data[18:21], "big") >> 4
     channels = 1 + ((data[20] >> 1) & 7)
+    depth = 1 + ((data[20] & 1) << 4) + (data[21] >> 4)
     total = int.from_bytes(data[21:26], "big") & 0xFFFFFFFFF
+    if depth < 4:
+        raise ValueError("Invalid FLAC bit depth.")
     if not rate:
         raise ValueError("Invalid FLAC sample rate.")
     if first_channel and channels != 1:
@@ -126,7 +210,11 @@ def parse_flac(source: memoryview, offset: int, *, first_channel: bool) -> FlacA
 
     sync = bytes(data[pos : pos + 2])
     audio = FlacAudio(data, rate, sync[1] == 0xF9, [pos], [0], [])
+    rates = (rate, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000)
+    depths = (depth, 8, 12, 0, 16, 20, 24, 32)
     while pos < len(data):
+        if data[pos : pos + 2] != sync:
+            raise ValueError("Invalid FLAC frame sync.")
         number = audio.number(len(audio.header_ends), 0)
         extra = pos + 4 + len(number)
         if extra + 3 > len(data) or data[pos + 4 : extra] != number:
@@ -136,26 +224,28 @@ def parse_flac(source: memoryview, offset: int, *, first_channel: bool) -> FlacA
         frame_channels = assignment + 1 if assignment < 8 else 2
         if not block or frequency == 15 or assignment > 10 or data[pos + 3] & 1 or frame_channels != channels:
             raise ValueError("Invalid FLAC frame header.")
-        header_end = extra + {6: 1, 7: 2}.get(block, 0) + {12: 1, 13: 2, 14: 2}.get(frequency, 0)
+        rate_start = extra + {6: 1, 7: 2}.get(block, 0)
+        header_end = rate_start + {12: 1, 13: 2, 14: 2}.get(frequency, 0)
         if header_end + 5 > len(data) or _crc8(data[pos:header_end]) != data[header_end]:
             raise ValueError("Invalid FLAC header checksum.")
-        samples = audio.samples[-1] + _block_size(block, data[extra:header_end])
-        if samples > 0xFFFFFFFFF:
+        if frequency < 12:
+            frame_rate = rates[frequency]
+        else:
+            frame_rate = int.from_bytes(data[rate_start:header_end], "big") * {12: 1000, 13: 1, 14: 10}[frequency]
+        if frame_rate != rate:
+            raise ValueError("FLAC frame sample rate does not match STREAMINFO.")
+        if depths[(data[pos + 3] >> 1) & 7] != depth:
+            raise ValueError("FLAC frame bit depth does not match STREAMINFO.")
+        size = _block_size(block, data[extra:rate_start])
+        samples = audio.samples[-1] + size
+        if size > 65535 or samples > 0xFFFFFFFFF:
             raise ValueError("Invalid FLAC sample count.")
+        end = _frame_end(data, header_end + 1, size, depth, assignment)
+        if end > len(data) or _crc16(data[pos:end]):
+            raise ValueError("Corrupt or truncated FLAC frame.")
         audio.header_ends.append(header_end)
         audio.samples.append(samples)
-
-        # Sync bytes can also occur in compressed audio. A boundary must end a complete frame.
-        crc = 0
-        for i in range(pos, len(data)):
-            if crc == 0 and i >= header_end + 5 and data[i : i + 2] == sync:
-                break
-            crc = ((crc & 255) << 8) ^ _FRAME_CRC[(crc >> 8) ^ data[i]]
-        else:
-            if crc:
-                raise ValueError("Corrupt or truncated FLAC frame.")
-            i = len(data)
-        pos = i
+        pos = end
         audio.offsets.append(pos)
     if total and total != audio.samples[-1]:
         raise ValueError("FLAC sample count does not match the recording.")
