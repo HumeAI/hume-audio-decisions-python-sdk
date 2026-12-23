@@ -249,7 +249,7 @@ Each chunk's `start_ms` and `end_ms` give where it starts and ends in the record
 1. Use 300000, the longest chunk the API accepts, for the fewest requests.
 2. Use shorter chunks for answers about shorter stretches of the call. A `noul` or `score` answer describes its whole chunk, so with 60000 ms chunks each answer covers at most one minute.
 
-By default, the recording is cut into the fewest chunks that fit, of equal length, so the last chunk is not a short remainder: a 32-minute call at 300000 ms becomes 7 chunks of about 4 minutes 34 seconds, not 6 of 5 minutes and 1 of 2 minutes. Pass `split="fixed"` when chunks must be the same length in every recording, for example to count per 5 minutes across calls. Every chunk is then `max_chunk_ms` long except the last, which holds what remains and is billed like any other.
+By default, the SDK divides the recording as evenly as possible into the fewest chunks that fit. A 32-minute WAV file at 300000 ms gives 7 chunks of about 4 minutes 34 seconds each. With `split="fixed"`, the SDK fills each chunk up to `max_chunk_ms` where the format allows. The same WAV file gives 6 chunks of 5 minutes and a final 2-minute chunk. Each request is billed separately.
 
 A WAV recording takes its duration divided by `max_chunk_ms` requests, rounded up: a 32-minute call takes 7 at 300000 ms and 32 at 60000 ms. Each chunk must also fit the API's limit of 25,000,000 bytes per request. With the default `downmix_strategy`, 5 minutes of mono or stereo WAV always fits. A file that does not fit is cut into shorter chunks that do, so 16-bit stereo sent with `downmix_strategy=None` is cut into chunks of at most 136054 ms at 44.1 kHz and 124999 ms at 48 kHz. With `split="fixed"`, `create_chunked` instead raises a `ValueError` naming the largest `max_chunk_ms` that fits, before it sends anything.
 
@@ -331,7 +331,11 @@ With `AsyncDecisionsClient`, iterate with `async for`. The async iterator reads 
 
 ### Sending chunks yourself
 
-`iter_audio_chunks` in `hume_audio_decisions.audio_helpers` cuts a recording the same way, mixdown included, and yields each chunk's bytes with its `start_ms` and `end_ms`. Use it to send chunks some other way, such as several at a time with the async client:
+`iter_audio_chunks` in `hume_audio_decisions.audio_helpers` yields each standalone chunk's bytes and its `start_ms` and `end_ms` after any mixdown.
+
+For FLAC, standalone cuts can differ from upload cuts. A standalone chunk can be shorter than one second, so sending it to `create` can return `audio_too_short`. Use `create_chunked` or `iter_create_chunked` to enforce the one-second minimum and choose frame boundaries you can resume from.
+
+The following example sends several WAV chunks at a time with the async client.
 
 ```python
 import asyncio

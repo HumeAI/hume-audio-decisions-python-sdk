@@ -84,10 +84,8 @@ def iter_audio_chunks(
     - "even", the default, cuts the fewest chunks that fit, of equal length, so that the last chunk
       is not a short remainder: 10 minutes and 1 second at a `max_chunk_ms` of 300000 is cut into 3
       chunks of about 200 seconds.
-    - "fixed" makes every chunk `max_chunk_ms` long except the last, which holds what remains: the
-      same recording is cut into 2 chunks of 5 minutes and 1 of 1 second. The last chunk is billed
-      for its context and questions like any other, however short it is. Use it when chunks must be
-      the same length across recordings.
+    - "fixed" fills each chunk up to `max_chunk_ms` where the format allows. For a WAV file,
+      the same example gives two 5-minute chunks and one 1-second chunk.
 
     No chunk is empty. Cuts fall where the format allows, as Notes describes, so `start_ms` and
     `end_ms` on each chunk give where it actually starts and ends.
@@ -127,8 +125,8 @@ def iter_audio_chunks(
         Defaults to the end of the recording.
 
     split : typing.Literal["even", "fixed"]
-        "even" for the fewest chunks of equal length, or "fixed" for chunks of `max_chunk_ms` with a
-        shorter last chunk. Defaults to "even".
+        "even" (default) balances chunk lengths. "fixed" fills each chunk up to `max_chunk_ms`
+        where the format allows.
 
     downmix_strategy : typing.Optional[typing.Literal["mix", "first_channel"]]
         How a WAV file is mixed down before it is cut. Audio above 16 kHz is resampled to 16 kHz with
@@ -176,8 +174,11 @@ def iter_audio_chunks(
       sample before `start_ms` plus a whole multiple of `max_chunk_ms`, so the cuts stay on that
       grid. Each chunk is a new WAV file in the sample format of the mixed-down audio, holding only
       its audio; other chunks in the file, such as metadata, are left out.
-    - Native FLAC is cut at the nearest frame boundaries, with no overlap or re-encoding.
+    - Native FLAC is cut at frame boundaries, with no overlap or re-encoding.
       Each chunk has its own stream header and omits file tags. "first_channel" requires mono FLAC.
+      Standalone FLAC chunks can be shorter than one second. For uploads, `create_chunked`
+      and `iter_create_chunked` can choose different cuts to enforce the one-second minimum
+      and ensure retries resume at the same frame.
     - An MP3 file is cut between frames, which last 24 to 72 ms depending on the sample rate, so
       chunks can differ in length by a frame, and a "fixed" chunk can be up to one frame shorter
       than `max_chunk_ms`. `start_ms` and `end_ms` move to the nearest frame boundary. A frame can
