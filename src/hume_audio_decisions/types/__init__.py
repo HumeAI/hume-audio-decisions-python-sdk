@@ -16,6 +16,7 @@ if typing.TYPE_CHECKING:
     from .error import Error
     from .error_code import ErrorCode
     from .error_type import ErrorType
+    from .file_duration import FileDuration
     from .gateway_error import GatewayError
     from .input_tokens_response import InputTokensResponse
     from .noul_answer import NoulAnswer
@@ -49,6 +50,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "Error": ".error",
     "ErrorCode": ".error_code",
     "ErrorType": ".error_type",
+    "FileDuration": ".file_duration",
     "GatewayError": ".gateway_error",
     "InputTokensResponse": ".input_tokens_response",
     "NoulAnswer": ".noul_answer",
@@ -110,6 +112,7 @@ __all__ = [
     "Error",
     "ErrorCode",
     "ErrorType",
+    "FileDuration",
     "GatewayError",
     "InputTokensResponse",
     "NoulAnswer",

@@ -11,7 +11,7 @@ from .run_status import RunStatus
 
 class RunSummary(UniversalBaseModel):
     """
-    One model inference, as the list returns it.
+    One run, as the list returns it.
     """
 
     run_id: str = pydantic.Field()

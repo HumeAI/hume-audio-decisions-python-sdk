@@ -8,7 +8,7 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 class SpanQuestion(UniversalBaseModel):
     """
-    Asks when an event occurs in the audio.
+    Asks when an event occurs in the audio. Send it in a request with one file, uploaded as `file`.
     """
 
     instructions: str = pydantic.Field()

@@ -13,12 +13,12 @@ class NoulCriteria(UniversalBaseModel):
 
     true: typing.Optional[str] = pydantic.Field(default=None)
     """
-    What counts as a yes answer.
+    What counts as a yes answer. In a request with several files, it can mark one file, such as `{{take_a}}`, which plays at that point in the text.
     """
 
     false: typing.Optional[str] = pydantic.Field(default=None)
     """
-    What counts as a no answer.
+    What counts as a no answer. In a request with several files, it can mark one file, such as `{{take_a}}`, which plays at that point in the text.
     """
 
     if IS_PYDANTIC_V2:

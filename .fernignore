@@ -6,4 +6,5 @@ LICENSE
 .fern/replay.yml
 .gitattributes
 src/hume_audio_decisions/audio_helpers
+src/hume_audio_decisions/decisions/client.py
 tests/custom

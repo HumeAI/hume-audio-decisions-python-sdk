@@ -12,7 +12,7 @@ from .run_status import RunStatus
 
 class Run(UniversalBaseModel):
     """
-    One model inference in full, including the request it evaluated.
+    One run in full, including the request it evaluated.
     """
 
     run_id: str = pydantic.Field()
@@ -37,9 +37,9 @@ class Run(UniversalBaseModel):
     """
 
     received: RunReceived
-    request: DecisionsRequest = pydantic.Field()
+    request: typing.Optional[DecisionsRequest] = pydantic.Field(default=None)
     """
-    The `request` part the run evaluated: its `context` and `questions`, as sent.
+    The `request` part the run evaluated: its `context` and `questions`, as sent. `null` when the organization has zero data retention, which keeps nothing a run was sent or answered, or when the run is older than the retention window and its content has been deleted.
     """
 
     if IS_PYDANTIC_V2:

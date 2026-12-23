@@ -11,6 +11,7 @@ from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.decisions_request import DecisionsRequest
 from ..types.decisions_response import DecisionsResponse
+from ..types.file_duration import FileDuration
 from ..types.input_tokens_response import InputTokensResponse
 from ..types.questions import Questions
 from .raw_client import AsyncRawDecisionsClient, RawDecisionsClient
@@ -46,7 +47,9 @@ class DecisionsClient:
         """
         Asks questions about one audio file and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
 
-        All the questions in a request are answered in one model inference, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To evaluate several files, send one request per file.
+        All the questions in a request are answered together, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To ask the same questions about many files, send one request per file.
+
+        This method sends one file. The API can also compare several files in one request, which this SDK does not support yet. To do that, call the API over HTTP: https://dev.hume.ai/audio-decisions/docs/comparing-audio
 
         Parameters
         ----------
@@ -132,23 +135,27 @@ class DecisionsClient:
     def input_tokens(
         self,
         *,
-        audio_duration_ms: int,
         questions: Questions,
+        audio_duration_ms: typing.Optional[int] = OMIT,
+        files: typing.Optional[typing.Dict[str, FileDuration]] = OMIT,
         context: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> InputTokensResponse:
         """
-        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus `audio_duration_ms`, the duration of the audio file in milliseconds.
+        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus the duration of the audio in milliseconds: `audio_duration_ms` for a request with one file, or `files` for a request with several.
 
         Parameters
         ----------
-        audio_duration_ms : int
-            The duration of the audio file the decisions request would send, in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
-
         questions : Questions
 
+        audio_duration_ms : typing.Optional[int]
+            For a request with one file, uploaded as `file`: its duration in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
+
+        files : typing.Optional[typing.Dict[str, FileDuration]]
+            For a request with several files: the duration of each, keyed by the name of the part it would be uploaded in. An error in one file names it in `param`, such as `/files/take_a`.
+
         context : typing.Optional[str]
-            Background information the model considers alongside the audio, such as the setting or who is speaking.
+            Background information the model considers alongside the audio, such as the setting or who is speaking. It cannot mark a file.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -207,7 +214,11 @@ class DecisionsClient:
         )
         """
         _response = self._raw_client.input_tokens(
-            audio_duration_ms=audio_duration_ms, questions=questions, context=context, request_options=request_options
+            questions=questions,
+            audio_duration_ms=audio_duration_ms,
+            files=files,
+            context=context,
+            request_options=request_options,
         )
         return _response.data
 
@@ -463,7 +474,9 @@ class AsyncDecisionsClient:
         """
         Asks questions about one audio file and returns an answer to each, with the `run_id` of the model run that produced them. Each answer estimates how human raters would respond, so you choose the thresholds for acting on it.
 
-        All the questions in a request are answered in one model inference, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To evaluate several files, send one request per file.
+        All the questions in a request are answered together, so an answer can change when other questions are added, removed or reordered. To compare answers across recordings, send the same questions in the same order. To ask the same questions about many files, send one request per file.
+
+        This method sends one file. The API can also compare several files in one request, which this SDK does not support yet. To do that, call the API over HTTP: https://dev.hume.ai/audio-decisions/docs/comparing-audio
 
         Parameters
         ----------
@@ -558,23 +571,27 @@ class AsyncDecisionsClient:
     async def input_tokens(
         self,
         *,
-        audio_duration_ms: int,
         questions: Questions,
+        audio_duration_ms: typing.Optional[int] = OMIT,
+        files: typing.Optional[typing.Dict[str, FileDuration]] = OMIT,
         context: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> InputTokensResponse:
         """
-        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus `audio_duration_ms`, the duration of the audio file in milliseconds.
+        Estimates the input tokens of a decisions request from its questions and the duration of its audio. The body takes the same `context` and `questions` as the `request` part of a `POST /v0/decisions/file` request, plus the duration of the audio in milliseconds: `audio_duration_ms` for a request with one file, or `files` for a request with several.
 
         Parameters
         ----------
-        audio_duration_ms : int
-            The duration of the audio file the decisions request would send, in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
-
         questions : Questions
 
+        audio_duration_ms : typing.Optional[int]
+            For a request with one file, uploaded as `file`: its duration in milliseconds. A duration under 1 second is rejected with `audio_too_short`, and one over 5 minutes with `audio_too_long`.
+
+        files : typing.Optional[typing.Dict[str, FileDuration]]
+            For a request with several files: the duration of each, keyed by the name of the part it would be uploaded in. An error in one file names it in `param`, such as `/files/take_a`.
+
         context : typing.Optional[str]
-            Background information the model considers alongside the audio, such as the setting or who is speaking.
+            Background information the model considers alongside the audio, such as the setting or who is speaking. It cannot mark a file.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -641,7 +658,11 @@ class AsyncDecisionsClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.input_tokens(
-            audio_duration_ms=audio_duration_ms, questions=questions, context=context, request_options=request_options
+            questions=questions,
+            audio_duration_ms=audio_duration_ms,
+            files=files,
+            context=context,
+            request_options=request_options,
         )
         return _response.data
 

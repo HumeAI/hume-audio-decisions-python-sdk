@@ -14,7 +14,7 @@ class DecisionsRequest(UniversalBaseModel):
 
     context: typing.Optional[str] = pydantic.Field(default=None)
     """
-    Background information the model considers alongside the audio, such as the setting or who is speaking.
+    Background information the model considers alongside the audio, such as the setting or who is speaking. It cannot mark a file.
     """
 
     questions: Questions
