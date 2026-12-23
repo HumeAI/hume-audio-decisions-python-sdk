@@ -336,8 +336,12 @@ def _flac_chunks(
     def ms_at(i: int) -> int:
         return _to_ms(samples[i], audio.sample_rate)
 
-    def nearest(ms: int) -> int:
-        return min(range(len(samples)), key=lambda i: abs(samples[i] * 1000 - ms * audio.sample_rate))
+    def nearest(ms: int, start: int = 0) -> int:
+        target = ms * audio.sample_rate
+        i = start
+        while i + 1 < len(samples) and abs(samples[i + 1] * 1000 - target) < abs(samples[i] * 1000 - target):
+            i += 1
+        return i
 
     duration = ms_at(-1)
     _check_range(duration, start_ms, end_ms)
@@ -351,18 +355,26 @@ def _flac_chunks(
     def fits(start: int, end: int) -> bool:
         return audio.offsets[end] - audio.offsets[start] + HEADER_BYTES <= MAX_CHUNK_BYTES
 
+    def can_cut(i: int) -> bool:
+        # A retry must select the same frame from its rounded millisecond timestamp.
+        return not for_upload or i == last or nearest(ms_at(i), i - 1) == i
+
     cuts = [first]
+    previous_end = first
     for end in range(first + 1, last + 1):
-        if samples[end] - samples[end - 1] > longest:
-            raise ValueError("max_chunk_ms is shorter than a FLAC frame.")
-        if not fits(end - 1, end):
-            raise ValueError("A FLAC frame exceeds the upload size limit.")
+        if not can_cut(end):
+            continue
+        if samples[end] - samples[previous_end] > longest:
+            raise ValueError("max_chunk_ms is shorter than a FLAC frame or the gap between resumable cuts.")
+        if not fits(previous_end, end):
+            raise ValueError("FLAC frames between cuts exceed the upload size limit.")
         if samples[end] - samples[cuts[-1]] > longest:
-            cuts.append(end - 1)
+            cuts.append(previous_end)
         elif not fits(cuts[-1], end):
             if split == "fixed":
                 raise ValueError("FLAC chunk exceeds the upload size limit. Reduce max_chunk_ms.")
-            cuts.append(end - 1)
+            cuts.append(previous_end)
+        previous_end = end
     cuts.append(last)
 
     # Full chunks give the minimum count. Move cuts left toward equal durations
@@ -371,11 +383,11 @@ def _flac_chunks(
         for i in range(len(cuts) - 2, 0, -1):
             right = cuts[i + 1]
             target = samples[right] - round_div(samples[right] - samples[first], i + 1)
-            cuts[i] = min(cuts[i], right - 1)
-            while cuts[i] > first + i:
-                prev = cuts[i] - 1
+            for prev in range(cuts[i] - 1, cuts[i - 1], -1):
+                if not can_cut(prev):
+                    continue
                 if (
-                    abs(samples[prev] - target) >= abs(samples[prev + 1] - target)
+                    abs(samples[prev] - target) >= abs(samples[cuts[i]] - target)
                     or samples[right] - samples[prev] > longest
                     or not fits(prev, right)
                 ):
@@ -392,6 +404,8 @@ def _flac_chunks(
         previous[first] = first
         start = first
         for end in range(first + 1, last + 1):
+            if not can_cut(end):
+                continue
             while start < end and (
                 previous[start] < 0 or samples[end] - samples[start] > longest or not fits(start, end)
             ):

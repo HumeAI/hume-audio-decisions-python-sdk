@@ -282,6 +282,30 @@ def test_async_flac_chunks_are_built_off_the_event_loop(monkeypatch: pytest.Monk
     assert built == [0, 75]
 
 
+@pytest.mark.parametrize("split", ["even", "fixed"])
+def test_flac_retry_starts_at_the_same_frame(create_chunked: _CreateChunked, split: str) -> None:
+    # At 44.1 kHz, samples 44128 and 44160 both round to 1001 ms. Only 44100 fits and resumes.
+    audio = (_ASSETS / "sub-ms.flac").read_bytes()
+    requests: typing.List[httpx.Request] = []
+    stopped = create_chunked(
+        requests,
+        lambda n: _failed(402, "payment_required") if n == 2 else _succeeded(n),
+        file=audio,
+        max_chunk_ms=1001,
+        split=split,
+    )
+    assert stopped.resume_ms == 1000
+    resumed = create_chunked(requests, file=audio, max_chunk_ms=1001, split=split, start_ms=stopped.resume_ms)
+    assert resumed.complete
+    assert _parts(requests[1])["file"].get_payload(decode=True) == _parts(requests[2])["file"].get_payload(decode=True)
+
+    # Starting one frame later leaves no resumable cut with a second of audio on each side.
+    requests.clear()
+    with pytest.raises(ValueError, match="one second"):
+        create_chunked(requests, file=audio, max_chunk_ms=1001, split=split, start_ms=1)
+    assert not requests
+
+
 def test_flac_uploads_rebalance_short_chunks_before_sending(create_chunked: _CreateChunked) -> None:
     # 12 blocks of 4096 samples and a short final block of 3120, at 16 kHz.
     audio = (_ASSETS / "short-final.flac").read_bytes()
